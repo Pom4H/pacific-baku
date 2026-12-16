@@ -1,0 +1,13 @@
+*.blend*
+*.mp4
+*.mov
+*.exr
+*-frames/
+frames/
+work/
+*.log
+.DS_Store
+Thumbs.db
+
+pacific-*.png
+!docs/Pacific.mp4

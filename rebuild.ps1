@@ -1,0 +1,38 @@
+# Use a new Baku session and unique output names for every run.
+param([string]$Ba = "$env:LOCALAPPDATA\baku\current\bin\ba.exe", [switch]$Render, [switch]$Preview)
+$ErrorActionPreference = 'Stop'
+$session = 'pacific-' + [guid]::NewGuid().ToString('N').Substring(0,10)
+$dst = Join-Path $PSScriptRoot "$session.blend"
+function Invoke-Pacific {
+    $reply = & $Ba --session $session @args
+    if ($LASTEXITCODE -ne 0) { throw ($reply -join [Environment]::NewLine) }
+    return ($reply | ConvertFrom-Json)
+}
+Push-Location $PSScriptRoot
+try {
+    Invoke-Pacific session.reset --width 1080 --height 1920 --fps 24 | Out-Null
+    $build = Invoke-Pacific script --root $PSScriptRoot --timeout_ms 180000 Pacific.js
+    Write-Output ($build.result | ConvertTo-Json -Compress)
+    Invoke-Pacific session.save --path $dst --compress true | Out-Null
+    Invoke-Pacific script --root $PSScriptRoot portable.js | Out-Null
+    Invoke-Pacific session.save --path $dst --compress true | Out-Null
+    Write-Output $dst
+    if ($Preview) {
+        $previewPath = Join-Path $PSScriptRoot "$session.png"
+        Invoke-Pacific render.frame --path $previewPath --frame 45 --width 540 --height 960 --samples 6 --attach none | Out-Null
+        Write-Output $previewPath
+    }
+    if ($Render) {
+        $movie = Join-Path $PSScriptRoot "$session.mp4"
+        $frames = Join-Path $PSScriptRoot "$session-frames"
+        $job = Invoke-Pacific render.sequence --frame_start 1 --frame_end 192 --samples $build.result.samples --out_dir $frames --chunk_size 24 --encode_mp4 $movie --fps 24 --background
+        do {
+            $done = Invoke-Pacific job.wait --job_id $job.job_id --timeout_ms 600000
+        } while ($done.timed_out)
+        if ($done.state -ne "succeeded" -or -not (Test-Path -LiteralPath $movie)) { throw ($done | ConvertTo-Json -Depth 6) }
+        Write-Output $movie
+    }
+} finally {
+    & $Ba --session $session session.shutdown | Out-Null
+    Pop-Location
+}
