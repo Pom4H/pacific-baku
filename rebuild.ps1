@@ -19,13 +19,13 @@ try {
     Write-Output $dst
     if ($Preview) {
         $previewPath = Join-Path $PSScriptRoot "$session.png"
-        Invoke-Pacific render.frame --path $previewPath --frame 45 --width 540 --height 960 --samples 6 --attach none | Out-Null
+        Invoke-Pacific render.frame --path $previewPath --frame 89 --width 540 --height 960 --samples 6 --attach none | Out-Null
         Write-Output $previewPath
     }
     if ($Render) {
         $movie = Join-Path $PSScriptRoot "$session.mp4"
         $frames = Join-Path $PSScriptRoot "$session-frames"
-        $job = Invoke-Pacific render.sequence --frame_start 1 --frame_end 192 --samples $build.result.samples --out_dir $frames --chunk_size 24 --encode_mp4 $movie --fps 24 --background
+        $job = Invoke-Pacific render.sequence --frame_start 1 --frame_end 192 --samples $build.result.samples --out_dir $frames --chunk_size 24 --encode_mp4 $movie --audio (Join-Path $PSScriptRoot "assets/alkai-beach.mp3") --fps 24 --background
         do {
             $done = Invoke-Pacific job.wait --job_id $job.job_id --timeout_ms 600000
         } while ($done.timed_out)

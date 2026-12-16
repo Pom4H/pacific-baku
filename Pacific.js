@@ -9,13 +9,14 @@ const look = {
   cameraHeight: 2.12,
   cameraMotion: 1,
   wind: 1,
-  sunEnergy: 4.75,
-  sunAngle: 0.012,
-  sunDirection: [0.75, -0.63, -1],
-  skyFill: 0.52,
-  asphaltNormal: 0.72,
-  leafGlow: 0.108,
-  samples: 12,
+  sunEnergy: 6.35,
+  sunAngle: 0.016,
+  sunDirection: [0.69, -0.69, -1],
+  skyFill: 1.04,
+  asphaltNormal: 0.89,
+  leafGlow: 0.092,
+  samples: 24,
+  wakesurf: true,
   useVideo: false, // Optional local assets/breakers.mp4
 };
 let seed = look.seed;
@@ -70,6 +71,16 @@ function surface(label, file, tint, strength = 0.62) {
   n.inputs[0].default_value = strength;
   wire(t, nm.outputs[0], n.inputs[1]);
   wire(t, n.outputs[0], b.inputs["Normal"]);
+  if (file === "asphalt_02" || file === "palm_bark") {
+    const r = node(t, "TexImage", -1050, -410);
+    r.image = bitmap(file + "_Rough.jpg", true);
+    const map = node(t, "MapRange", -675, -350);
+    map.inputs[3].default_value = 0.21;
+    map.inputs[4].default_value = 0.84;
+    wire(t, r.outputs[0], map.inputs[0]);
+    wire(t, map.outputs[0], b.inputs["Roughness"]);
+  }
+
   return m;
 }
 // A distant ocean strip for this camera. The noise travels along the beach normal.
@@ -141,37 +152,76 @@ function makeSea() {
     return n.outputs[0];
   }
   const swell = noise(-790, -450, 8, 2.4),
-    chop = noise(-790, -930, 128, 44);
+    chop = noise(-790, -930, 205, 119);
   const x = op("MULTIPLY", -1210, 680, u, 2.8);
-  const flow = op("ADD", -850, 730, x, op("MULTIPLY", -1050, 390, v, 16.3));
+  const flow = op("ADD", -850, 730, x, op("MULTIPLY", -1050, 390, v, 21.4));
   const phase = op("ADD", -640, 490, flow, op("MULTIPLY", -1120, -30, clock.outputs[0], 2));
   const wave = op(
     "SINE",
     -205,
     480,
-    op("ADD", -410, 430, phase, op("MULTIPLY", -490, -315, swell, 4.8)),
+    op("ADD", -410, 430, phase, op("MULTIPLY", -490, -315, swell, 6.7)),
   );
   const crest = op("ADD", 20, 390, wave, op("MULTIPLY", -210, -120, chop, 1.8));
   const foam = op(
     "MULTIPLY",
     510,
     270,
-    remap(250, 300, crest, 1.69, 2.04),
-    remap(260, 620, v, 0.47, 0.12),
+    remap(250, 300, crest, 1.61, 2.06),
+    remap(260, 620, v, 0.49, 0.19),
   );
   const deep = mix(
     320,
     -100,
     remap(-15, -300, v, 0.12, 0.97),
-    [0.012, 0.195, 0.214],
+    [0.016, 0.158, 0.181],
     [0.035, 0.1, 0.197],
   );
-  const water = mix(580, -100, remap(110, -650, chop, 0.42, 0.8), deep, [0.101, 0.246, 0.375]);
-  const breaks = mix(840, -90, foam, water, [0.93, 0.984, 1]);
-  const haze = mix(1060, 30, remap(700, 580, v, 0.6, 1.03), breaks, [0.104, 0.213, 0.369]);
+  const water = mix(580, -100, remap(110, -650, chop, 0.42, 0.8), deep, [0.044, 0.146, 0.221]);
+  // A second crest breaks into small, short highlights at the shore.
+  const roll = op(
+    "SINE",
+    210,
+    -1480,
+    op(
+      "ADD",
+      -10,
+      -1450,
+      op("MULTIPLY", -260, -1500, v, 32),
+      op(
+        "ADD",
+        -480,
+        -1750,
+        op("MULTIPLY", -790, -1800, clock.outputs[0], 3),
+        op("MULTIPLY", -870, -1510, swell, 5.15),
+      ),
+    ),
+  );
+  const crestBand = remap(
+    505,
+    -1460,
+    op("ADD", 300, -1800, roll, op("MULTIPLY", 80, -1760, chop, 1.52)),
+    1.54,
+    1.97,
+  );
+  const shore = op("MULTIPLY", 785, -1380, crestBand, remap(540, -1820, v, 0.334, 0.148));
+  const secondary = mix(812, -402, shore, water, [0.71, 0.86, 0.92]);
+  const breaks = mix(840, -90, foam, secondary, [0.972, 1.039, 1.091]);
+  const haze = mix(1060, 30, remap(700, 580, v, 0.49, 1.07), breaks, [0.067, 0.138, 0.245]);
   const emission = node(t, "Emission", 1290, 25),
     out = node(t, "OutputMaterial", 1500, 25);
-  wire(t, haze, emission.inputs[0]);
+  // Sparkles only in the sun-facing part of the distant water.
+  const ripple = noise(-180, -1140, 448, 202);
+  const gleam = op(
+    "MULTIPLY",
+    510,
+    -690,
+    remap(250, -880, ripple, 0.635, 0.786),
+    remap(250, -1150, u, 0.57, 0.204),
+  );
+  const glint = op("MULTIPLY", 740, -660, gleam, remap(510, -1170, v, 1.05, 0.48));
+  const silver = mix(1210, -440, glint, haze, [1.6, 1.72, 1.74]);
+  wire(t, silver, emission.inputs[0]);
   wire(t, emission.outputs[0], out.inputs[0]);
   return m;
 }
@@ -195,16 +245,15 @@ function radiance(label, video = false) {
 }
 // Paving, sand, ocean, sky and camera.
 
-const street = surface("Sun-bleached bitumen", "asphalt_04", [0.729, 0.69, 0.65], look.asphaltNormal);
-const bark = surface("Coconut palm | leaf scars", "palm_tree_bark", [0.59, 0.48, 0.41]);
-const sand = surface("Dry sand", "coast_sand_02", [1.75, 1.71, 1.57], 0.55);
+const street = surface("Sun-bleached bitumen", "asphalt_02", [0.91, 0.81, 0.72], look.asphaltNormal);
+const bark = surface("Coconut palm | leaf scars", "palm_bark", [1.65, 1.48, 1.22]);
+const sand = surface("Dry sand", "coast_sand_02", [1.68, 1.49, 1.35], 0.55);
 const mulch = surface("River stones", "gravel_ground_01", [0.5, 0.4, 0.32]);
 const paint = material("Faded chalk", [0.61, 0.575, 0.49]),
   curb = material("Cast stone", [0.465, 0.413, 0.355]);
 const wood = material("Salt weathered timber", [0.245, 0.19, 0.134]),
   rope = material("Manila rope", [0.18, 0.128, 0.071]);
-const blue = radiance("Marine layer"),
-  sea = look.useVideo ? radiance("Surf | moving plate", true) : makeSea();
+const sea = look.useVideo ? radiance("Surf | moving plate", true) : makeSea();
 class Geo {
   constructor() {
     this.p = [];
@@ -298,6 +347,158 @@ function tube(g, path, radii, n = 10, aspect = 1) {
     prev = v;
   }
 }
+// A second, larger patch of worn bitumen breaks up the tile repeat. Use
+// object space for wear so dust and chips continue across paint boundaries.
+function patina(m, road) {
+  const t = m.node_tree,
+    b = t.nodes["Principled BSDF"],
+    space = node(t, "TexCoord", -2050, 830).outputs["Object"];
+  function mask(x, y, f, lo, hi) {
+    let noise = node(t, "TexNoise", x, y),
+      band = node(t, "MapRange", x + 215, y);
+    noise.inputs["Scale"].default_value = f;
+    noise.inputs["Detail"].default_value = 6;
+    noise.inputs["Roughness"].default_value = 0.68;
+    wire(t, space, noise.inputs[0]);
+    wire(t, noise.outputs[0], band.inputs[0]);
+    band.inputs[1].default_value = lo;
+    band.inputs[2].default_value = hi;
+    return band.outputs[0];
+  }
+  function layer(x, y, op, fac, a, b) {
+    const n = node(t, "MixRGB", x, y);
+    n.blend_type = op;
+    if (typeof fac === "number") n.inputs[0].default_value = fac;
+    else wire(t, fac, n.inputs[0]);
+    for (const [i, c] of [a, b].entries())
+      if (Array.isArray(c)) n.inputs[i + 1].default_value = [...c, 1];
+      else wire(t, c, n.inputs[i + 1]);
+    return n.outputs[0];
+  }
+  function scan(id, scale, dx, y) {
+    const map = node(t, "Mapping", -1740, y),
+      im = node(t, "TexImage", -1430, y);
+    map.inputs[1].default_value = [dx, 0.29, 0];
+    map.inputs[2].default_value = [0, 0, 0.61];
+    map.inputs[3].default_value = [scale, scale, scale];
+    im.image = bitmap(id + "_Diffuse.jpg");
+    wire(t, space, map.inputs[0]);
+    wire(t, map.outputs[0], im.inputs[0]);
+    return im.outputs[0];
+  }
+  const old = scan("asphalt_04", 0.19, 0.53, 1720),
+    wear = mask(-1800, 1270, 0.72, 0.345, 0.67),
+    fine = mask(-1800, 815, 55, 0.376, 0.627);
+  const patches = layer(-1140, 1080, "MIX", wear, [0.26, 0.235, 0.22], [1.26, 1.193, 1.035]);
+  const grains = layer(-1140, 795, "MIX", fine, [0.615, 0.594, 0.55], [1.3, 1.27, 1.18]);
+  let color;
+  if (road) {
+    const name = b.inputs[0].links[0].from_node.name;
+    t.links.remove(b.inputs[0].links[0]);
+    const base = t.nodes[name].outputs[0];
+    const weather = layer(-875, 1470, "MIX", 0.125, base, old);
+    color = layer(-645, 1230, "MULTIPLY", 0.76, weather, patches);
+    color = layer(-395, 780, "MULTIPLY", 0.6, color, grains);
+  } else {
+    const chips = mask(-1340, 405, 18, 0.413, 0.556);
+    const tint = layer(-820, 970, "MIX", chips, old, [0.77, 0.711, 0.58]);
+    color = layer(-590, 815, "MULTIPLY", 0.7, tint, grains);
+    color = layer(-370, 720, "MULTIPLY", 0.45, color, patches);
+  }
+  wire(t, color, b.inputs[0]);
+}
+patina(street, true);
+patina(paint, false);
+const debris = new Geo(),
+  strand = new Geo(),
+  iron = new Geo();
+function colourMat(name) {
+  const m = material(name, [0.2, 0.18, 0.12], 0.86),
+    t = m.node_tree,
+    c = node(t, "VertexColor", -500, 200);
+  c.layer_name = "Color";
+  wire(t, c.outputs[0], t.nodes["Principled BSDF"].inputs[0]);
+  return m;
+}
+const aggregate = colourMat("Shells, cinders & grit"),
+  dry = colourMat("Fallen palm fibre");
+function pebble(g, p, r, h, color) {
+  const n = 6,
+    origin = g.p.length / 3,
+    tw = range(0, 6),
+    ratio = range(0.54, 1.03);
+  for (let j = 0; j < 3; j++)
+    for (let k = 0; k < n; k++) {
+      let a = (tau * k) / n + tw,
+        rad = r * [0.87, 1, 0.43][j] * range(0.71, 1.28);
+      let i = g.v(
+        plus(p, [cos(a) * rad, sin(a) * rad * ratio, h * [-0.21, 0.43, 0.93][j] * range(0.8, 1.12)]),
+        scale(color, [0.22, 0.72, 1.06][j]),
+      );
+      if (j) {
+        let b = origin + j * n + ((k + 1) % n);
+        g.q(i - n, b - n, b, i);
+      }
+    }
+  g.q(origin + 12, origin + 13, origin + 14, origin + 15);
+  g.q(origin + 15, origin + 16, origin + 17, origin + 12);
+}
+function twig(x, y, z, len, w, c) {
+  let a = range(0, tau),
+    k,
+    curve = range(-0.16, 0.16);
+  for (let j = 0; j <= 5; j++) {
+    let u = j / 5,
+      t = a + u * curve,
+      r = w * (0.16 + sin(PI * u) ** 0.65);
+    let p = point(
+      x + cos(t) * u * len,
+      y + sin(t) * u * len,
+      z + sin(u * PI) * range(0.001, 0.009) + 0.001,
+    );
+    const v = strand.v(plus(p, [r * sin(t), -r * cos(t), 0]), c);
+    strand.v(plus(p, [-r * sin(t), r * cos(t), r * 0.57]), scale(c, 0.51));
+    if (j) strand.q(k, k + 1, v + 1, v);
+    k = v;
+  }
+}
+const stone = [0.185, 0.146, 0.114],
+  flake = [0.314, 0.181, 0.074];
+for (let bed of [-4.8, 4.18, 7.79]) {
+  for (let i = 0; i < 465; i++) {
+    let x = bed + range(0.08, 2.5),
+      y = range(-3.23, -0.24),
+      s = range(0.007, 0.06);
+    pebble(debris, point(x, y, 0.111), s, s * range(0.44, 1.33), scale(stone, range(0.12, 1.42)));
+    if (i % 3 === 0)
+      twig(x, y, 0.118, range(0.084, 0.373), range(0.002, 0.016), scale(flake, range(0.28, 1.12)));
+  }
+  for (let i = 0; i < 270; i++) {
+    let x = bed + range(-0.31, 2.83),
+      y = -3.41 - random() ** 3 * 0.62,
+      s = range(0.003, 0.019);
+    pebble(debris, point(x, y, 0.0006), s, s * 0.55, scale(stone, range(0.18, 1.12)));
+    if (i % 11 === 0)
+      twig(x, y, 0.002, range(0.017, 0.116), range(0.002, 0.008), scale(flake, range(0.32, 0.91)));
+  }
+}
+for (let i = 0; i < 1500; i++) {
+  let x = range(-10, 6),
+    y = -0.19 - random() ** 3 * 1.25,
+    s = range(0.002, 0.021);
+  pebble(debris, point(x, y, 0.001), s, s * 0.61, scale(stone, range(0.15, 1.4)));
+}
+for (let i = 0; i < 380; i++) {
+  let x = range(-10, 3),
+    y = range(-13, -3.6),
+    s = range(0.002, 0.013);
+  pebble(debris, point(x, y, 0.001), s, 0.4 * s, scale(stone, range(0.25, 1.6)));
+  if (i % 7 === 0)
+    twig(x, y, 0.001, range(0.02, 0.104), range(0.002, 0.009), scale(flake, range(0.32, 1.12)));
+}
+await debris.build("Windblown grit", aggregate, true);
+await strand.build("Dry leaves", dry);
+
 const road = new Geo(),
   mark = new Geo(),
   kerb = new Geo(),
@@ -305,16 +506,16 @@ const road = new Geo(),
   posts = new Geo(),
   cable = new Geo(),
   beach = new Geo();
-box(road, -36, -29, -0.19, 72, 29, 0.19, 4.4);
+box(road, -36, -29, -0.19, 72, 29, 0.19, 3.26);
 for (let i = -9; i < 13; i++) {
   let x = i * 2.7 + 0.05;
   box(kerb, x, -0.18, -0.045, 2.687, 0.18, 0.19);
   for (let j = 0; j < 75; j++) {
-    let l = 0.0655,
+    let l = 0.0685,
       y = -5.15 + j * l;
     if (random() < 0.034) continue;
     box(mark, x + range(-0.008, 0.008), y, 0.001, 0.083 + range(-0.005, 0.005), l + 0.0001, 0.001);
-    if (i > -4 && i < 5) box(mark, x + 0.39, y - 9.83, 0.001, 0.084, l + 0.0001, 0.001);
+    if (i > -4 && i < 5) box(mark, x + 0.22, y - 8.66, 0.001, 0.084, l + 0.0001, 0.001);
   }
 }
 for (let x of [-4.8, 4.18, 7.79]) {
@@ -324,17 +525,44 @@ for (let x of [-4.8, 4.18, 7.79]) {
   box(kerb, x + 0.05, -3.4, 0, 2.47, 0.16, 0.16);
 }
 for (let i = -10; i < 15; i++) {
-  let x = 1.96 * i + 0.53;
-  box(posts, x, 1.05, -0.13, 0.127, 0.127, 0.97);
+  const x = 1.96 * i + 0.53,
+    h = 0.83 + 0.024 * sin(i * 17),
+    sag = 0.15 + 0.037 * cos(i * 71);
+  const post = Array.from({ length: 6 }, (_, j) =>
+    point(
+      x + 0.071 + (0.012 * sin(i * 33) * j) / 5,
+      1.12,
+      [-0.14, 0.02, 0.56, h - 0.04, h - 0.011, h][j],
+    ),
+  );
+  tube(posts, post, [0.083, 0.084, 0.08, 0.08, 0.074, 0.002], 12, 0.93);
+  tube(
+    iron,
+    [
+      point(x + 0.07, 1.039, h - 0.109),
+      point(x + 0.07, 1.022, h - 0.109),
+      point(x + 0.07, 1.018, h - 0.109),
+    ],
+    [0.017, 0.017, 0.002],
+    9,
+  );
   let path = [],
     rs = [];
-  for (let j = 0; j <= 16; j++) {
-    let t = j / 16;
-    path.push(point(x + 0.07 + t * 1.96, 1.12, 0.74 - 0.117 * sin(t * PI)));
-    rs.push(0.012);
+  for (let j = 0; j <= 22; j++) {
+    const t = j / 22;
+    path.push(
+      point(
+        x + 0.07 + t * 1.96,
+        1.12 + 0.016 * sin(t * PI) * sin(i),
+        0.72 + 0.024 * ((1 - t) * sin(i * 17) + t * sin((i + 1) * 17)) - sag * sin(PI * t),
+      ),
+    );
+    rs.push(0.012 + 0.001 * sin(t * 25));
   }
-  tube(cable, path, rs, 7);
+  tube(cable, path, rs, 8);
 }
+await iron.build("Oxidized bolts", material("Forged metal", [0.086, 0.066, 0.044], 0.42), true);
+
 for (let i = 0; i <= 120; i++)
   for (let j = 0; j <= 84; j++) {
     let x = i * 0.65 - 37,
@@ -352,7 +580,7 @@ await road.build("01 • Seafront drive", street);
 await mark.build("02 • Parking bays", paint);
 bevel(await kerb.build("03 • Curb stones", curb), 0.024);
 await beds.build("04 • Planters", mulch);
-bevel(await posts.build("05 • Fence posts", wood), 0.009);
+await posts.build("05 • Fence posts", wood, true);
 await cable.build("06 • Rope", rope, true);
 await beach.build("07 • Dunes", sand, true);
 const ocean = new Geo();
@@ -377,32 +605,388 @@ if (look.useVideo) {
   ocean.q(0, 1, 2, 3);
 }
 await ocean.build("08 • Breakers", sea);
-const sky = new Geo();
-for (let j = 0; j <= 115; j++)
-  for (let i = 0; i <= 100; i++) {
-    let x = (i - 50) * 0.017,
-      h = j * 0.015 - 0.012,
-      glow = exp(-2.8 * Math.hypot(x + 0.54, h - 0.49)),
-      haze = exp(-5.4 * max(h, 0));
-    let col = [
-      0.029 + haze * 0.45 + glow * 0.24,
-      0.137 + haze * 0.63 + glow * 0.3,
-      0.425 + haze * 0.62 + glow * 0.27,
-    ];
-    let air = exp(-5 * Math.hypot(x + 0.57, h - 0.91)) * 0.68 + 0.065 * exp(-9 * abs(h - 0.015));
-    col = plus(col, [air, air * 0.87, air * 0.69]);
-    let k = sky.v([x * 172, 172, 2.12 + h * 172], col);
-    if (i && j) sky.q(k - 102, k - 101, k, k - 1);
+// Layered cliffs behind the waterline fade into the marine haze.
+const far = new Geo();
+for (let j = 0; j < 3; j++) {
+  const y = 144 - 3 * j;
+  for (let i = 0; i <= 540; i++) {
+    let t = i / 540,
+      x = (0.154 + 0.084 * j + 0.56 * t) * y;
+    const profile =
+      0.024 +
+      0.046 * sin(t * 4.64 + j) +
+      0.024 * sin(t * 13 + j * 0.81) +
+      0.004 * cos(t * 51) +
+      0.0023 * cos(t * 127 + j) +
+      range(-0.0009, 0.0009);
+    const h =
+      (0.006 + 0.036 * t + profile * 0.087 + 0.0006 * sin(t * 537) + 0.001 * cos(t * 117)) *
+      min(1, t * 6.2) *
+      (1 - 0.19 * j);
+    const c = [
+      [0.216, 0.304, 0.443],
+      [0.162, 0.24, 0.361],
+      [0.109, 0.185, 0.326],
+    ][j];
+    const v = far.v([x, y, 0.04], scale(plus(c, [0.11, 0.079, 0.053]), 0.87));
+    far.v([x, y, 2.1 + h * y], scale(c, 1 + 0.014 * cos(i / 5) + 0.014 * sin(i * 1.98)));
+    if (i) far.q(v - 2, v, v + 1, v - 1);
   }
-await sky.build("09 • Pacific sky", blue);
-const world = D.worlds.new("Coastal skylight");
+}
+const cape = await far.build("Hazy headlands", radiance("Aerial perspective"));
+cape.visible_shadow = false;
+const rocks = new Geo();
+for (let i = 0; i < 164; i++) {
+  let x = range(13.5, 29),
+    y = range(46, 51),
+    r = range(0.115, 0.69);
+  pebble(
+    rocks,
+    [x, y, -2.31],
+    r,
+    r * range(0.45, 1.26),
+    scale([0.148, 0.13, 0.106], range(0.41, 1.61)),
+  );
+}
+await rocks.build("Breakwater", aggregate, true);
+
+if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The waterline is at Z=0.
+{
+  const root = link("Crossing | travel", null),
+    hull = link("Launch | heave", null),
+    board = link("Rider | carve", null);
+  hull.parent = root;
+  board.parent = root;
+  const gelcoat = colourMat("Marine enamel"),
+    kit = colourMat("Neoprene & flotation foam");
+  const shell = gelcoat.node_tree.nodes["Principled BSDF"];
+  shell.inputs["Roughness"].default_value = 0.24;
+  shell.inputs["Coat Weight"].default_value = 0.34;
+  const ink = [0.009, 0.018, 0.032],
+    blue = [0.008, 0.056, 0.104],
+    white = [0.92, 0.94, 0.87],
+    teal = [0.018, 0.39, 0.45],
+    amber = [0.53, 0.091, 0.016],
+    glass = [0.061, 0.132, 0.163],
+    steel = [0.38, 0.44, 0.47],
+    skin = [0.42, 0.192, 0.093];
+  async function mount(g, label, parent, mat = gelcoat, smooth = false) {
+    let o = await g.build(label, mat, smooth);
+    o.parent = parent;
+    return o;
+  }
+  function panel(g, p, q, r, s, c) {
+    g.q(g.v(p, c), g.v(q, c), g.v(r, c), g.v(s, c));
+  }
+  function strut(g, p, q, r, c, end = r) {
+    let axis = plus(q, scale(p, -1)),
+      az = atan2(axis[1], axis[0]),
+      el = atan2(Math.hypot(axis[1], axis[0]), axis[2]);
+    for (let i = 0; i < 10; i++) {
+      const pt = (pos, rad, a) =>
+        plus(
+          pos,
+          scale(
+            [
+              cos(a) * cos(el) * cos(az) - sin(a) * sin(az),
+              cos(a) * cos(el) * sin(az) + sin(a) * cos(az),
+              -cos(a) * sin(el),
+            ],
+            rad,
+          ),
+        );
+      let a = (tau * i) / 10,
+        b = (tau * (i + 1)) / 10;
+      panel(g, pt(p, r, a), pt(p, r, b), pt(q, end, b), pt(q, end, a), c);
+    }
+  }
+  function oval(g, p, size, c) {
+    for (let j = 0; j <= 8; j++)
+      for (let i = 0; i <= 14; i++) {
+        let a = (tau * i) / 14,
+          b = PI * (j / 8 - 0.5),
+          k = g.v(plus(p, [cos(a) * cos(b) * size[0], sin(a) * cos(b) * size[1], sin(b) * size[2]]), c);
+        if (i && j) g.q(k - 16, k - 15, k, k - 1);
+      }
+  }
+  const boat = new Geo(),
+    rail = new Geo(),
+    crew = new Geo();
+  const levels = [
+    [0.144, 0.77],
+    [0.17, 0.82],
+    [0.313, 0.95],
+    [0.36, 0.97],
+    [0.725, 0.995],
+    [0.765, 1],
+    [0.895, 0.99],
+    [0.895, 0.85],
+    [0.51, 0.77],
+  ];
+  const rows = [blue, white, teal, blue, ink, white, white, steel];
+  function section(i, k, sign) {
+    let f = i / 36,
+      [z, w] = levels[k],
+      beam = 1.23 * (1 - (1 - f) ** 5.5) * (0.96 + 0.1 * sin(f * PI));
+    return [
+      -3.61 + 7.13 * f + (1 - f) ** 4 * (0.85 - z) * 0.98,
+      w * sign * beam,
+      z + 0.31 * (1 - f) ** 4 + 0.037 * sin(f * PI),
+    ];
+  }
+  for (let k = 0; k < 8; k++) {
+    for (let side of [-1, 1])
+      for (let i = 0; i < 36; i++) {
+        let corners = [
+          section(i, k, side),
+          section(i + 1, k, side),
+          section(i + 1, k + 1, side),
+          section(i, k + 1, side),
+        ];
+        if (side > 0) corners.reverse();
+        panel(boat, ...corners, rows[k]);
+      }
+    panel(
+      boat,
+      section(36, k, -1),
+      section(36, k, 1),
+      section(36, k + 1, 1),
+      section(36, k + 1, -1),
+      rows[k],
+    );
+  }
+  for (let s of [-1, 1]) {
+    let a = [-1.36, s * 0.94, 0.84],
+      b = [-0.56, s * 0.88, 1.53],
+      c = [0.65, s * 0.97, 0.84];
+    panel(boat, a, b, plus(b, [0.14, 0, -0.02]), c, glass);
+    strut(rail, a, b, 0.032, steel);
+    strut(rail, b, c, 0.032, ink);
+    strut(rail, [0.71, s * 1.07, 0.8], [1.56, s * 0.91, 2.22], 0.065, ink);
+    strut(rail, [2.12, s * 1.04, 0.8], [1.56, s * 0.91, 2.22], 0.046, steel);
+    strut(rail, [-0.42, s * 0.92, 2.09], [1.71, s * 0.92, 2.1], 0.049, ink);
+    strut(rail, [0.07, s * 0.92, 2.12], [1.24, s * 0.93, 1.72], 0.02, ink);
+    strut(rail, [0.65, s * 0.91, 0.92], [1.15, s * 0.9, 1.14], 0.071, white);
+    oval(rail, [2.9, s * 0.6, 0.78], [0.51, 0.34, 0.23], white);
+    oval(rail, [1.58, s * 0.57, 1.99], [0.112, 0.112, 0.129], ink);
+  }
+  panel(
+    boat,
+    [-1.36, -0.94, 0.84],
+    [-1.36, 0.94, 0.84],
+    [-0.56, 0.88, 1.53],
+    [-0.56, -0.88, 1.53],
+    glass,
+  );
+  strut(rail, [-0.56, -0.88, 1.53], [-0.56, 0.88, 1.53], 0.028, steel);
+  panel(boat, [-0.42, -0.95, 2.11], [1.74, -0.95, 2.11], [1.74, 0.95, 2.11], [-0.42, 0.95, 2.11], ink);
+  strut(rail, [1.59, -0.98, 2.2], [1.59, 0.98, 2.2], 0.067, ink);
+  panel(boat, [3.2, -1, 0.27], [4, -1, 0.25], [4, 1, 0.25], [3.2, 1, 0.27], white);
+  // Seated driver behind the windscreen.
+  oval(crew, [0.16, -0.44, 1.13], [0.205, 0.23, 0.38], white);
+  oval(crew, [0.04, -0.44, 1.62], [0.135, 0.121, 0.163], skin);
+  oval(crew, [0.045, -0.44, 1.72], [0.17, 0.136, 0.083], ink);
+  for (let side of [-1, 1])
+    strut(
+      crew,
+      [0.125, -0.44 + side * 0.22, 1.34],
+      [-0.43, -0.44 + side * 0.16, 1.16],
+      0.065,
+      skin,
+      0.04,
+    );
+  await mount(boat, "Bow | two-tone hull", hull);
+  await mount(rail, "Wake tower & canopy", hull, gelcoat, true);
+  await mount(crew, "Helm", hull, kit, true);
+  const deck = new Geo(),
+    rider = new Geo();
+  for (let j = 0; j <= 24; j++) {
+    const u = j / 24,
+      x = (u - 0.5) * 1.79,
+      w = 0.28 * pow(max(0, sin(u * PI)), 0.49),
+      z = 0.096 * (1 - u) ** 5 + 0.026 * u ** 4;
+    for (let [y, h] of [
+      [-w, z - 0.041],
+      [-w, z],
+      [w, z],
+      [w, z - 0.041],
+    ])
+      deck.v([x, y, h], j < 6 ? amber : white);
+    if (j) {
+      let k = j * 4;
+      for (let i = 0; i < 4; i++) {
+        let b = (i + 1) % 4;
+        deck.q(k + i - 4, k + b - 4, k + b, k + i);
+      }
+    }
+  }
+  // Bent knees and a low centre of mass over the rail, with arms counterbalancing the turn.
+  const hip = [0.105, 0, 0.733],
+    chest = [-0.033, -0.071, 1.162],
+    head = [-0.139, -0.086, 1.447];
+  for (let s of [-1, 1]) {
+    const foot = [0.369 * s, 0.027 * s, 0.077],
+      knee = [s * 0.336 - 0.139, 0.124 * s - 0.067, 0.406],
+      thigh = plus(hip, [0.116 * s, 0.038 * s, 0]);
+    oval(rider, foot, [0.142, 0.064, 0.057], ink);
+    strut(rider, foot, knee, 0.049, ink, 0.079);
+    oval(rider, knee, [0.079, 0.079, 0.077], ink);
+    strut(rider, knee, thigh, 0.084, ink, 0.125);
+    oval(rider, thigh, [0.12, 0.119, 0.13], ink);
+    const shoulder = plus(chest, [0.178 * s, 0.079 * s, 0]),
+      elbow = [0.468 * s - 0.038, 0.12 * s - 0.099, 1.04 + 0.067 * s],
+      hand = [0.738 * s - 0.06, 0.161 * s - 0.077, 1.04 + 0.14 * s];
+    strut(rider, shoulder, elbow, 0.07, ink, 0.047);
+    strut(rider, elbow, hand, 0.053, ink, 0.031);
+    oval(rider, hand, [0.069, 0.048, 0.045], skin);
+    oval(rider, shoulder, [0.078, 0.075, 0.078], ink);
+  }
+  strut(rider, hip, chest, 0.146, ink, 0.17);
+  oval(rider, plus(chest, [0.04, 0, -0.102]), [0.213, 0.153, 0.242], amber);
+  strut(rider, chest, head, 0.083, skin, 0.071);
+  oval(rider, head, [0.115, 0.106, 0.145], skin);
+  oval(rider, plus(head, [0.026, 0.006, 0.064]), [0.125, 0.109, 0.106], ink);
+  await mount(deck, "Surfboard | rail", board);
+  await mount(rider, "Wakesurfer | orange vest", board, kit, true);
+  for (let frame = 1; frame <= 193; frame += 3) {
+    const t = (frame - 1) / 192,
+      a = t * tau;
+    root.location = [17.25 - 38.5 * t, 112 + 0.85 * sin(a), -1.92 + 0.069 * sin(2 * a)];
+    root.keyframe_insert("location", { frame });
+    hull.location = [0, 0, -0.091 + 0.039 * sin(7 * a) + 0.026 * sin(13 * a)];
+    hull.rotation_euler = [0.035 * sin(5 * a), 0.017 + 0.012 * sin(7 * a), 0.034 * cos(a)];
+    board.location = [
+      8.39 + 0.72 * sin(2 * a),
+      -2.95 + 0.53 * sin(3 * a),
+      0.196 + 0.055 * sin(6 * a) + 0.033 * sin(13 * a),
+    ];
+    board.rotation_euler = [0.174 * sin(3 * a), 0.071 + 0.058 * sin(6 * a), 0.24 * cos(3 * a)];
+    for (let o of [hull, board])
+      for (let prop of ["location", "rotation_euler"]) o.keyframe_insert(prop, { frame });
+  }
+  // Three bands of turbulence widen behind the transom. Break up both
+  // boundaries and animate the wave height independently of the boat.
+  const wash = new Geo(),
+    spray = new Geo(),
+    turbulence = radiance("Sea spray and aerated water");
+  const whitewater = [1.29, 1.56, 1.77],
+    lagoon = [0.032, 0.176, 0.21],
+    slick = [0.008, 0.052, 0.082];
+  for (let side of [-1, 0, 1]) {
+    for (let i = 0; i <= 220; i++) {
+      let t = i / 220,
+        x = side === 0 ? 2.8 + 30 * t : -2.31 + 36 * t,
+        centre = side * (0.94 + 8.88 * t + 0.21 * sin(t * 28) + 0.11 * sin(t * 53)),
+        width = (side === 0 ? 0.94 : 0.21) + 1.54 * t,
+        height = (side === 0 ? 0.149 : 0.358) * sin((min(1, t * 3.7) * PI) / 2) * (1 - t) ** 1.37;
+      for (let j = 0; j <= 16; j++) {
+        let f = j / 16,
+          v = 2 * f - 1,
+          d = v * width,
+          crest = exp(-((v - 0.09) ** 2) * 7),
+          h =
+            height * (crest + range(-0.24, 0.39)) + 0.034 * sin(4 * tau * t + v * 6) + 0.072 * (1 - t),
+          foam =
+            (1 - t) ** 2 *
+            range(0.08, 1.37) *
+            (side === 0 ? 0.96 : 1) *
+            (0.046 + crest * 0.96) *
+            min(1, 1.5 * t + 0.61);
+        let c = plus(scale(v < -0.28 ? slick : lagoon, range(0.66, 1.22)), scale(whitewater, foam));
+        const fade = min(1, t * 1.52 + abs(v) ** 2 * 0.54);
+        c = plus(scale(c, 1 - fade), scale([0.019, 0.133, 0.178], fade));
+        const k = wash.v([x + range(-0.079, 0.079), centre + d + range(-0.103, 0.103), h], c);
+        if (i && j) wash.q(k - 18, k - 1, k, k - 17);
+      }
+    }
+  }
+  for (let j = 0; j < 4350; j++) {
+    const a = range(0, tau),
+      t = random() ** 1.8,
+      s = j % 2 ? 1 : -1,
+      x = -2.14 + t * 21,
+      y = s * (1.105 + 4.86 * t + 0.15 * sin(18 * t) + range(-0.28, 0.32)),
+      h = (1 - t) * random() ** 3 * 0.385 + range(0.005, 0.093),
+      c = scale(whitewater, range(0.22, 1.25)),
+      w = range(0.004, 0.033) * (1 - 0.66 * t);
+    const v = spray.v([x - w, y, h], c);
+    spray.v([x, y, h + w], c);
+    spray.v([x + w * 1.6, y, h + w * 0.41], c);
+    spray.v([x, y, h - w], c);
+    spray.q(v, v + 1, v + 2, v + 3);
+  }
+  const tail = new Geo();
+  for (let i = 0; i < 605; i++) {
+    const u = random() ** 1.8,
+      x = 0.22 + u * 3.87,
+      y = -0.19 + u * range(-0.82, 0.38),
+      h = (1 - u) * range(-0.092, 0.217) - 0.055;
+    const c = scale(whitewater, range(0.27, 1.28)),
+      s = range(0.004, 0.035) * (1 - 0.66 * u),
+      k = tail.v([x - s, y, h], c);
+    tail.v([x, y, h + s], c);
+    tail.v([x + 2 * s, y, h], c);
+    tail.v([x, y, h - s], c);
+    tail.q(k, k + 1, k + 2, k + 3);
+  }
+  const fan = await mount(tail, "Spray off board", board, turbulence);
+  const foamObj = await mount(wash, "Diverging wake", root, turbulence),
+    droplets = await mount(spray, "Salt spray", root, turbulence);
+  for (let [o, g] of [
+    [foamObj, wash],
+    [droplets, spray],
+    [fan, tail],
+  ]) {
+    o.shape_key_add({ name: "Base" });
+    for (let n = 0; n < 3; n++) {
+      const key = o.shape_key_add({ name: "Churn " + n }),
+        p = new Float32Array(g.p);
+      for (let i = 0; i < p.length; i += 3) {
+        const r = o !== foamObj ? Math.floor(i / 12) : Math.floor(i / 3);
+        p[i] += 0.124 * sin(2.51 * r + n * 2.1);
+        p[i + 1] += 0.13 * sin(9.14 * r + n * 2.05);
+        p[i + 2] += (o === droplets ? 0.09 : 0.063) * sin(3.2 * r + n * 2.16);
+      }
+      key.data.foreach_set("co", p);
+      for (let frame = 1; frame <= 193; frame += 2) {
+        key.value = 0.5 + 0.5 * sin((tau * (frame - 1) * (n + 12)) / 192 + n * 2.1);
+        key.keyframe_insert("value", { frame });
+      }
+    }
+  }
+}
+
+const world = D.worlds.new("High sun | Kloofendal");
 sc.world = world;
 world.use_nodes = true;
-world.node_tree.nodes["Background"].inputs[0].default_value = [0.247, 0.369, 0.586, 1];
-world.node_tree.nodes["Background"].inputs[1].default_value = look.skyFill;
+{
+  const t = world.node_tree,
+    bg = t.nodes["Background"],
+    tc = node(t, "TexCoord", -1320, 0),
+    map = node(t, "Mapping", -1100, 0),
+    env = node(t, "TexEnvironment", -850, 0);
+  env.image = bitmap("daylight.hdr");
+  map.inputs["Rotation"].default_value = [0, 0, -3.49];
+  wire(t, tc.outputs["Generated"], map.inputs[0]);
+  wire(t, map.outputs[0], env.inputs[0]);
+  // Limit the panoramic sun's contribution, then light the foreground with a separate Sun.
+  const sky = node(t, "VectorMath", -560, 120);
+  sky.operation = "MINIMUM";
+  sky.inputs[1].default_value = [1.45, 1.56, 1.77];
+  wire(t, env.outputs[0], sky.inputs[0]);
+  wire(t, sky.outputs[0], bg.inputs[0]);
+  const sat = node(t, "HueSaturation", -327, 0);
+  sat.inputs["Saturation"].default_value = 1.18;
+  t.links.remove(bg.inputs[0].links[0]);
+  wire(t, sky.outputs[0], sat.inputs["Color"]);
+  wire(t, sat.outputs[0], bg.inputs[0]);
+  bg.inputs[1].default_value = look.skyFill;
+}
+
 const sun = link("14:30 • sun", D.lights.new("June", "SUN"));
 sun.data.energy = look.sunEnergy;
-sun.data.color = [1, 0.892, 0.734];
+sun.data.use_shadow_jitter = true;
+sun.data.color = [1, 0.907, 0.778];
 sun.data.angle = look.sunAngle;
 sun.rotation_euler = Vector(look.sunDirection).to_track_quat("-Z", "Y").to_euler();
 const cam = link("Dolly | " + look.lensMM + " mm", D.cameras.new("Vertical 9x16"));
@@ -416,19 +1000,21 @@ for (let f = 1; f <= 193; f += 4) {
   let t = ((f - 1) / 192) * tau;
   const motion = look.cameraMotion;
   cam.location = [
-    -0.86 * motion * cos(t),
-    0.84 * motion * sin(t),
+    -0.66 * motion * cos(t),
+    0.67 * motion * sin(t),
     look.cameraHeight + 0.071 * motion * sin(t - 0.7),
   ];
   cam.rotation_euler = [
     PI / 2 + 0.189 + 0.009 * motion * sin(t - 0.2),
     0.003 * motion * cos(t),
-    -0.028 - 0.029 * motion * cos(t),
+    -0.028 - 0.021 * motion * cos(t),
   ];
   for (let k of ["location", "rotation_euler"]) cam.keyframe_insert(k, { frame: f });
 }
 sc.frame_set(1);
-sc.view_settings.view_transform = "Standard";
+sc.view_settings.view_transform = "AgX";
+sc.view_settings.look = "AgX - Medium High Contrast";
+sc.view_settings.exposure = 0.38;
 sc.eevee.taa_render_samples = look.samples;
 
 {
@@ -436,11 +1022,8 @@ sc.eevee.taa_render_samples = look.samples;
   // Second Psychoscript pass: growth pattern, folded leaflets and gusts.
   const bark = D.materials["Coconut palm | leaf scars"],
     wood = D.materials["Salt weathered timber"];
-  const sea = D.objects["08 • Breakers"],
-    sky = D.objects["09 • Pacific sky"];
-  sky.visible_shadow = false;
+  const sea = D.objects["08 • Breakers"];
   sea.visible_shadow = false;
-  sky.scale = [1.6, 1.6, 1.065];
   sc.camera.data.clip_end = 550;
 
   D.objects["07 • Dunes"].scale = [1, 1, 1.642];
@@ -480,17 +1063,43 @@ sc.eevee.taa_render_samples = look.samples;
   wire(lt, vc.outputs[0], bs.inputs["Emission Color"]);
   bs.inputs["Emission Strength"].default_value = look.leafGlow;
   bs.inputs["Specular IOR Level"].default_value = 0.17;
+  // Backlit leaf tissue scatters part of the sunlight. Keep a distinct glossy cuticle.
+  const out = lt.nodes["Material Output"],
+    trans = node(lt, "BsdfTranslucent", 10, -420),
+    split = node(lt, "MixShader", 340, 180);
+  out.location = [570, 180];
+  lt.links.remove(out.inputs[0].links[0]);
+  wire(lt, vc.outputs[0], trans.inputs[0]);
+  wire(lt, trans.outputs[0], split.inputs[2]);
+  wire(lt, bs.outputs[0], split.inputs[1]);
+  split.inputs[0].default_value = 0.31;
+  wire(lt, split.outputs[0], out.inputs[0]);
   const trunks = new Geo(),
-    under = new Geo();
-  function blade(g, fn, width, n, color, fold) {
+    under = new Geo(),
+    husk = new Geo();
+  // Each pinna has a midrib and two faces. A twist in its local frame breaks up
+  // the reflections along it. Taper and colour change towards the thin dry tip.
+  function blade(g, fn, width, n, color, fold, old = 0) {
     let k;
+    const twist = range(-0.94, 0.94),
+      rip = range(0.02, 0.2),
+      scar = range(0.65, 1.08),
+      sun = range(0.8, 1.24);
     for (let j = 0; j <= n; j++) {
       const t = j / n,
         [p, side] = fn(t),
-        w = width * pow(sin(0.21 + 2.92 * t), 0.55) * (0.94 + 0.26 * (1 - t));
-      let i = g.v(plus(p, scale(side, -w)), scale(color, 0.68 + 0.31 * t));
-      g.v(plus(p, [0, 0, w * fold]), scale(color, 1.12));
-      g.v(plus(p, scale(side, w)), color);
+        w =
+          width *
+          pow(sin(0.34 + 2.795 * t), 0.78) *
+          (1.12 - 0.33 * t) *
+          (1 + rip * sin(21 * t + twist)),
+        dry = max(0, (t - scar) * 3) * old,
+        lit = (0.39 + 0.72 * Math.sqrt(t)) * sun,
+        c = plus(scale(color, lit * (1 - 0.64 * dry)), scale([0.274, 0.137, 0.037], dry)),
+        dir = plus(side, [0, 0, twist * t + 0.12 * sin(5 * t + twist)]),
+        i = g.v(plus(p, scale(dir, -w)), scale(c, 0.73));
+      g.v(plus(p, [0, 0, w * fold]), scale(c, 1.29));
+      g.v(plus(p, scale(dir, w)), c);
       if (j) {
         g.q(k, k + 1, i + 1, i);
         g.q(k + 1, k + 2, i + 2, i + 1);
@@ -499,100 +1108,162 @@ sc.eevee.taa_render_samples = look.samples;
     }
   }
   function palm(x, y, H, dx, dy, s, count) {
-    let path = [],
-      rs = [],
-      phase = range(0, 6),
-      origin = point(x, y, 0.06);
-    for (let j = 0; j <= 148; j++) {
-      let t = j / 148;
-      path.push(
-        plus(origin, [dx * t ** 1.75 + 0.115 * sin(5 * t + phase), dy * t + 0.15 * sin(3 * t), t * H]),
-      );
-      rs.push(
-        (0.147 +
-          0.114 * exp(-16 * t) +
-          0.06 * exp(-((t - 0.97) ** 2) * 1300) +
-          0.017 * sin(t * 9 + phase) +
-          range(-0.006, 0.006)) *
-          s *
-          (H > 10 || H < 9 ? 0.77 : 0.95),
-      );
+    const phase = range(0, tau),
+      base = point(x, y, 0.045),
+      thick = (H > 10 || H < 9 ? 0.77 : 0.95) * s;
+    const axis = (t) =>
+      plus(base, [dx * t ** 1.8 + 0.078 * sin(t * 5 + phase), dy * t + 0.19 * sin(3 * t), t * H]);
+    // Raised scars vary in pitch, radial profile and orientation down the trunk.
+    let prev = 0,
+      sections = Math.round(H / 0.124),
+      sides = 26;
+    for (let i = 0; i <= sections * 3; i++) {
+      const t = i / (sections * 3),
+        ridge = i % 3,
+        center = axis(t),
+        offset = range(-0.003, 0.003),
+        r =
+          (0.14 +
+            0.126 * exp(-18 * t) +
+            0.088 * exp(-((t - 0.97) ** 2) * 950) +
+            0.012 * sin(t * 9 + phase) +
+            offset +
+            [0.006, -0.003, -0.002][ridge]) *
+          thick;
+      for (let j = 0; j < sides; j++) {
+        const a = (tau * j) / sides,
+          rad = r * (1 + 0.027 * sin(a * 7 + phase) + 0.014 * cos(5 * a - i * 0.13)),
+          p = plus(center, [
+            cos(a) * rad,
+            sin(a) * rad,
+            0.016 * sin(a + phase + 5 * t) + 0.008 * cos(4 * a + t * 14) + range(-0.003, 0.003),
+          ]),
+          v = trunks.v(p);
+        if (i) {
+          const next = j + 1 === sides ? v - sides + 1 : v + 1;
+          trunks.q(v - sides, next - sides, next, v, j / sides, prev, 1 / sides, (t * H) / 1.12 - prev);
+        }
+      }
+      prev = (t * H) / 1.12;
     }
-    tube(trunks, path, rs, 16, 1.25);
-    let head = path[148],
+    const head = axis(1),
       g = new Geo(),
       stems = new Geo();
+    // Remnants of old sheaths sit between the trunk and the living crown.
+    for (let j = 0; j < 68; j++) {
+      let a = j * 2.39996 + phase,
+        h = range(0.15, 0.83) * s,
+        rad = 0.18 * s,
+        l = range(0.13, 0.46) * s;
+      let p = plus(head, [rad * cos(a), rad * sin(a), -h]);
+      blade(
+        husk,
+        (u) => [
+          plus(p, [cos(a) * l * u * 0.58, sin(a) * l * u * 0.58, l * u * (1.05 - 0.47 * u)]),
+          [-sin(a), cos(a), 0],
+        ],
+        range(0.041, 0.122) * s,
+        4,
+        scale([0.173, 0.086, 0.029], range(0.28, 1.23)),
+        0.52,
+        1,
+      );
+    }
     for (let j = 0; j < count; j++) {
-      let t = j / (count - 1),
-        angle = phase + j * 2.39996 + range(-0.19, 0.19),
+      let t = (j / (count - 1)) ** 0.92,
+        angle = phase + j * 2.39996 + range(-0.28, 0.28),
         A = [cos(angle), sin(angle), 0],
         B = [-sin(angle), cos(angle), 0];
-      let L = s * range(2.42, 3.56) * (0.76 + 0.24 * sin(t * PI)),
-        theta = 1.5 - t * 1.95 + range(-0.23, 0.25),
-        bend = range(0.84, 1.63) + t * 0.16;
-      let wind = range(-0.36, 0.41),
-        rot = range(-0.4, 0.4);
+      const L = s * range(2.26, 3.24) * (0.61 + 0.385 * sin(t * PI)),
+        theta = 1.45 - t * 1.805 + range(-0.29, 0.29),
+        bend = range(0.85, 1.66) + t * 0.11,
+        wind = range(-0.48, 0.46),
+        roll = range(-0.43, 0.43),
+        old = t > 0.87 && random() < 0.57;
       function stem(u) {
-        let a = theta - u * bend,
+        const a = theta - u * bend,
           r = ((sin(theta) - sin(a)) * L) / bend,
           z = ((cos(a) - cos(theta)) * L) / bend;
-        return plus(plus(scale(A, r + 0.075), scale(B, wind * u * u)), [0, 0, z + 0.31 - t * 0.64]);
+        return plus(plus(scale(A, r + 0.06), scale(B, wind * u * u)), [
+          0.165 * u * u,
+          0,
+          z + 0.31 - t * 0.64,
+        ]);
       }
       let rib = [],
         rad = [];
-      for (let i = 0; i <= 14; i++) {
-        rib.push(stem(i / 14));
-        rad.push(s * (0.043 - (0.04 * i) / 14));
+      for (let i = 0; i <= 18; i++) {
+        rib.push(stem(i / 18));
+        rad.push(s * (0.032 - (0.03 * i) / 18));
       }
-      tube(stems, rib, rad, 5);
-      let mature = t > 0.85 && random() < 0.58,
-        clr = mature
-          ? [0.162, 0.094, 0.028]
-          : [range(0.058, 0.132), range(0.108, 0.179), range(0.007, 0.023)];
-      clr = scale(clr, range(0.66, 1.14) * (1.12 - 0.33 * t));
-      let N = count > 20 ? 46 : 32;
-      for (let sign of [-1, 1])
+      tube(stems, rib, rad, 6);
+      let color = old
+        ? [0.184, 0.102, 0.037]
+        : [range(0.054, 0.096), range(0.078, 0.158), range(0.009, 0.027)];
+      color = scale(color, (1.18 - 0.48 * t) * range(0.69, 1.3));
+      const N = count > 20 ? 78 : 55;
+      for (let sign of [-1, 1]) {
+        const spread = range(0.8, 1.1),
+          tw = range(0, tau);
         for (let i = 0; i < N; i++) {
-          let f = 0.115 + (0.879 * (i + random() * 0.83)) / N,
-            base = stem(f),
-            slope = theta - f * bend;
-          let len = range(0.78, 1.19) * s * (0.3 + 0.55 * sin(PI * f ** 0.72)) * (1 - 0.46 * f ** 4);
-          let tilt = range(0.1, 0.56) + rot * sign + 0.28 * cos(f * 8 + phase) + 0.42 * t;
-          let skew = 0.23 + 0.69 * f + range(-0.235, 0.235),
-            color = scale(clr, range(0.61, 1.27));
-          const along = plus(scale(A, cos(slope)), [0, 0, sin(slope)]);
-          let across = plus(scale(B, sign), scale(along, -skew));
-          let width = (N === 46 ? 0.029 : 0.039) * range(0.57, 1.31) * s;
+          const f = 0.142 + (0.854 * (i + random() * 0.88)) / N;
+          if (random() < (old ? 0.19 : 0.035)) continue;
+          const root = stem(f),
+            slope = theta - f * bend,
+            bunch = 0.17 * sin(i * 0.69 + tw) + 0.112 * cos(i * 0.32 + tw),
+            len =
+              s *
+              spread *
+              range(0.87, 1.09) *
+              (0.36 + 0.585 * sin(PI * f ** 0.71)) *
+              (1 - 0.36 * f ** 3) *
+              (random() < 0.047 ? 0.54 : 1),
+            droop = 0.62 + 0.24 * t + 0.095 * f + sign * roll + bunch + range(-0.29, 0.303),
+            along = plus(scale(A, cos(slope)), [0, 0, sin(slope)]),
+            sweep = 0.16 + f * 0.84 + 0.46 * bunch + range(-0.29, 0.29),
+            width = (N > 60 ? 0.0163 : 0.021) * s * range(0.66, 1.45),
+            col = scale(color, range(0.74, 1.33) * (1 + 0.63 * bunch));
           blade(
             g,
             (u) => {
-              let reach = len * u,
-                forward = scale(along, reach * skew * (1 - 0.21 * u));
-              let sideways = scale(B, sign * reach * (0.85 - 0.33 * u - 0.19 * f));
-              let drop = [0, 0, reach * (tilt - 0.99 * u - 0.26 * t - 0.12 * f)];
+              const reach = u * len,
+                sideways = sign * reach * (0.93 - 0.36 * u - 0.07 * t - 0.17 * f + 0.28 * bunch);
               return [
-                plus(base, plus(forward, plus(sideways, drop))),
-                plus(along, scale(B, 0.34 * sin(i * 0.78 + u * 3.1))),
+                plus(
+                  root,
+                  plus(
+                    scale(along, sweep * reach * (1 - 0.23 * u)),
+                    plus(scale(B, sideways), [
+                      reach * u * 0.135,
+                      0,
+                      reach * (0.19 - droop * (-0.12 + 1.06 * u) - 0.15 * t),
+                    ]),
+                  ),
+                ),
+                plus(along, scale(B, 0.3 * sin(i * 0.43 + u * 3.1))),
               ];
             },
             width,
-            4,
-            color,
-            0.45,
+            6,
+            col,
+            0.49,
+            old ? 1 : 0.53,
           );
         }
+      }
     }
     return [g, head, phase, stems];
   }
+
   let palms = [
-    [-3.89, -2.16, 9.82, -0.37, 0.1, 1.03, 26],
-    [4.56, -1.37, 8.8, -1.15, 0.42, 0.83, 19],
-    [5.45, -1.66, 11.7, -0.22, -0.16, 0.99, 22],
-    [6.22, -0.54, 10.9, 0.43, 0.45, 0.81, 19],
-    [8.32, -1.55, 12.56, -0.56, 0.19, 1, 21],
-    [9.31, -1.33, 9.75, 0.04, 0.34, 0.92, 18],
-    [-7.68, -0.27, 9.12, -0.22, 0.3, 0.95, 23],
-    [-10.56, 0.02, 9.05, 0.2, 0.3, 0.96, 19],
+    [-4.09, -2.16, 9.76, 0.08, 0.1, 1.0, 32],
+    [4.69, -1.37, 8.61, -1.34, 0.42, 0.84, 24],
+    [5.24, -1.66, 11.72, 0.12, -0.16, 1.02, 30],
+    [6.22, -0.54, 10.23, -0.24, 0.45, 0.88, 23],
+    [7.92, -0.71, 12.26, -0.12, 0.19, 1, 21],
+    [8.41, -0.57, 9.45, -1.26, 0.34, 0.92, 18],
+    [-7.92, -0.27, 8.91, -0.22, 0.3, 0.95, 25],
+    [-11.21, 0.02, 9.05, 0.2, 0.3, 0.96, 19],
   ];
   for (let i = 0; i < palms.length; i++) {
     let [g, head, phase, ribs] = palm(...palms[i]);
@@ -604,13 +1275,15 @@ sc.eevee.taa_render_samples = look.samples;
         const key = o.shape_key_add({ name: n ? "Gust" : "Breeze" }),
           pos = new Float32Array(g.p);
         for (let q = 0; q < pos.length; q += 3) {
-          let u = (Math.floor(q / 9) % 5) / 4,
-            blade = Math.floor(q / 45),
+          let u = (Math.floor(q / 9) % 7) / 6,
+            blade = Math.floor(q / 63),
             wind =
               look.wind *
               u *
               u *
-              (0.041 + 0.051 * sin(blade * 0.14 + phase + 3 * n) + 0.031 * sin(blade * 0.7 + n * 1.25));
+              (0.028 +
+                0.043 * sin(blade * 0.105 + phase + 3 * n) +
+                0.018 * sin(blade * 0.7 + n * 1.25));
           pos[q] += wind * (n ? -0.74 : 1);
           pos[q + 1] += wind * (n ? 0.91 : 0.28);
           pos[q + 2] += wind * (n ? 1 : 0.59);
@@ -628,36 +1301,72 @@ sc.eevee.taa_render_samples = look.samples;
     for (let f = 1; f <= 193; f += 4) {
       let t = ((f - 1) * tau) / 192;
       o.rotation_euler = [
-        0.028 * sin(2 * t + phase) + 0.012 * cos(5 * t),
-        0.046 * sin(3 * t + phase) + 0.017 * cos(5 * t + phase),
+        0.018 * sin(2 * t + phase) + 0.012 * cos(5 * t),
+        0.026 * sin(3 * t + phase) + 0.013 * cos(5 * t + phase),
         0.021 * sin(4 * t + phase),
       ].map((v) => look.wind * v);
       o.keyframe_insert("rotation_euler", { frame: f });
     }
   }
   await trunks.build("Leaning trunks", bark, true);
-  for (let x of [-4.8, 4.18, 7.79])
-    for (let k = 0; k < 18; k++) {
-      let root = point(x + range(0.08, 2.4), range(-3.1, -0.28), 0.096);
-      let sz = range(0.22, 0.91);
-      for (let j = 0; j < 28; j++) {
-        let t = j / 28,
-          a = tau * random(),
-          l = sz * range(0.76, 1.37);
-        let col = scale([0.094, 0.139, 0.014], range(0.47, 1.78));
+  await husk.build("Old sheaths", leaf, true);
+  // Mature central rosettes, young side shoots and salt-browned grass at the base.
+  for (let x of [-4.8, 4.18, 7.79]) {
+    for (let k = 0; k < 34; k++) {
+      const xx = x + range(0.04, 2.38),
+        yy = range(-3.06, -0.34),
+        root = point(xx, yy, 0.12);
+      const sz = k < 7 ? range(0.58, 1.08) : range(0.22, 0.62),
+        tint = range(0.53, 1.18),
+        hue = range(0.53, 1.01);
+      for (let j = 0; j < 35; j++) {
+        let t = (j + 0.21) / 35,
+          a = j * 2.39996 + range(-0.31, 0.31),
+          l = sz * range(0.75, 1.27),
+          dry = t > 0.72 && random() < 0.58,
+          clr = dry ? [0.223, 0.115, 0.033] : [hue * 0.107, 0.134, range(0.009, 0.051)];
+        const flex = range(0.42, 0.91),
+          lean = range(0.35, 0.76);
         blade(
           under,
           (u) => [
-            plus(root, [l * u * cos(a) * t, l * u * sin(a) * t, l * u * (1 - 0.59 * t - 0.53 * t * u)]),
-            [-sin(a), cos(a), 0],
+            plus(root, [
+              l * u * cos(a) * t * 0.79,
+              l * u * sin(a) * t * 0.79,
+              l * u * (1 - lean * t - flex * t * u),
+            ]),
+            [-sin(a), cos(a), 0.25 * sin(a * 7 + u * 5)],
           ],
-          0.051,
-          5,
-          col,
-          0.51,
+          range(0.026, 0.062),
+          7,
+          scale(clr, tint * range(0.53, 1.43)),
+          0.59,
+          1,
         );
       }
     }
+    for (let k = 0; k < 72; k++) {
+      const root = point(x + range(0.08, 2.47), range(-3.12, -0.32), 0.127);
+      for (let j = 0; j < 15; j++) {
+        const a = tau * random(),
+          l = range(0.075, 0.36),
+          d = range(0.12, 0.77);
+        blade(
+          under,
+          (u) => [
+            plus(root, [l * u * u * cos(a) * d, l * u * u * sin(a) * d, l * u * (1 - 0.69 * u * d)]),
+            [-sin(a), cos(a), 0],
+          ],
+          0.006,
+          4,
+          scale([0.148, 0.132, 0.029], range(0.45, 1.29)),
+          0.16,
+          1,
+        );
+      }
+    }
+  }
+
   await under.build("Beach agaves", leaf, true);
   sc.eevee.use_raytracing = true;
   sc.eevee.fast_gi_method = "AMBIENT_OCCLUSION_ONLY";
@@ -680,7 +1389,7 @@ sc.eevee.taa_render_samples = look.samples;
         z = j * 0.02 - 0.6;
       let v = pos.length / 3,
         rr = Math.hypot(x + 0.49, z - 0.892);
-      let f = 0.225 * Math.exp(-rr * 7.7) + 0.033 * Math.exp(-Math.hypot(x + 0.45, z - 0.005) * 10);
+      let f = 0.37 * Math.exp(-rr * 7.1) + 0.091 * Math.exp(-Math.hypot(x + 0.47, z - 0.005) * 8.7);
       pos.push(3 * x, 3, 2.1 + 3 * z);
       colors.push(f, f * 0.824, f * 0.584, 1);
       if (i && j) faces.push(v - 70, v - 69, v, v - 1);
@@ -714,7 +1423,7 @@ sc.eevee.taa_render_samples = look.samples;
   t.links.new(em.outputs[0], add.inputs[0]);
   t.links.new(tr.outputs[0], add.inputs[1]);
   t.links.new(add.outputs[0], out.inputs[0]);
-  for (let name of ["Cast stone", "Faded chalk", "Salt weathered timber"]) {
+  for (let name of ["Cast stone", "Salt weathered timber"]) {
     t = D.materials[name].node_tree;
     let bs = t.nodes["Principled BSDF"],
       noise = n("TexNoise", -900, 0),
