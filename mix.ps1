@@ -2,9 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Take,
     [Parameter(Mandatory)][string]$Movie,
-    [string]$Ba = "$env:LOCALAPPDATA\baku\current\bin\ba.exe",
-    [switch]$NoBoat,
-    [switch]$NoBirds
+    [string]$Ba = "$env:LOCALAPPDATA\baku\current\bin\ba.exe"
 )
 $ErrorActionPreference = 'Stop'
 function Invoke-CoastEdit {
@@ -13,17 +11,12 @@ function Invoke-CoastEdit {
     return ($reply | ConvertFrom-Json)
 }
 $Take = (Resolve-Path -LiteralPath $Take).Path
-$ops = Get-Content -LiteralPath "$PSScriptRoot/audio/mix.json" -Raw | ConvertFrom-Json
-$cues = foreach ($op in $ops) {
+$opsFile = Join-Path $PSScriptRoot 'audio/mix.json'
+foreach ($op in (Get-Content -LiteralPath $opsFile -Raw | ConvertFrom-Json)) {
     if ($op.op -eq 'stem.set') {
-        if ($NoBoat -and $op.stem.id -eq 'engine') { continue }
-        if ($NoBirds -and $op.stem.id -eq 'birds') { continue }
         Copy-Item -LiteralPath (Join-Path "$PSScriptRoot/audio" $op.stem.source) -Destination $Take -Force
     }
-    $op
 }
-$opsFile = Join-Path $Take 'soundtrack.json'
-ConvertTo-Json -InputObject @($cues) -Depth 14 | Set-Content -Encoding utf8 -LiteralPath $opsFile
 $clip = '{"clips":[{"images":"frames/*.png","range":[1,193]}]}'
 Invoke-CoastEdit conform --project $Take --rate 24/1 --size 1080x1920 --args $clip | Out-Null
 $info = Invoke-CoastEdit get --project $Take

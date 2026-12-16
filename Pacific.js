@@ -16,10 +16,7 @@ const look = {
   asphaltNormal: 0.89,
   leafGlow: 0.092,
   samples: 24,
-  wakesurf: true,
   swell: 0.86,
-  gulls: true,
-  useVideo: false, // Optional local assets/breakers.mp4
 };
 let seed = look.seed;
 const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -52,7 +49,7 @@ function material(name, base, rough = 0.75) {
 function bitmap(name, non = false) {
   let im = D.images.get(name) ?? D.images.load(fs.stat("assets/" + name).path);
   if (non) im.colorspace_settings.name = "Non-Color";
-  if (im.source !== "MOVIE") im.pack();
+  im.pack();
   return im;
 }
 function surface(label, file, tint, strength = 0.62) {
@@ -191,19 +188,14 @@ function makeSea() {
   return m;
 }
 
-function radiance(label, video = false) {
+function radiance(label) {
   let m = material(label, [0.25, 0.5, 0.75]),
     t = m.node_tree;
   t.nodes.clear();
   let out = node(t, "OutputMaterial", 260),
     em = node(t, "Emission", 10),
-    src = node(t, video ? "TexImage" : "VertexColor", -420);
-  if (video) {
-    src.image = bitmap("breakers.mp4");
-    src.image_user.frame_duration = 193;
-    src.image_user.use_auto_refresh = true;
-    src.image_user.frame_start = 1;
-  } else src.layer_name = "Color";
+    src = node(t, "VertexColor", -420);
+  src.layer_name = "Color";
   wire(t, src.outputs[0], em.inputs[0]);
   wire(t, em.outputs[0], out.inputs[0]);
   return m;
@@ -218,7 +210,7 @@ const paint = material("Faded chalk", [0.61, 0.575, 0.49]),
   curb = material("Cast stone", [0.465, 0.413, 0.355]);
 const wood = material("Salt weathered timber", [0.245, 0.19, 0.134]),
   rope = material("Manila rope", [0.18, 0.128, 0.071]);
-const sea = look.useVideo ? radiance("Surf | moving plate", true) : makeSea();
+const sea = makeSea();
 class Geo {
   constructor() {
     this.p = [];
@@ -547,19 +539,11 @@ bevel(await kerb.build("03 • Curb stones", curb), 0.024);
 await beds.build("04 • Planters", mulch);
 await posts.build("05 • Fence posts", wood, true);
 await cable.build("06 • Rope", rope, true);
-await beach.build("07 • Dunes", sand, true);
+const dunes = await beach.build("07 • Dunes", sand, true);
+dunes.scale = [1, 1, 1.642];
+
 const ocean = new Geo();
-if (look.useVideo) {
-  for (let j = 0; j < 4; j++) {
-    let l = -120 + j * 60,
-      r = l + 60,
-      i = ocean.v([l, 136, -11]);
-    ocean.v([r, 136, -11]);
-    ocean.v([r, 136, 9]);
-    ocean.v([l, 136, 9]);
-    ocean.q(i, i + 1, i + 2, i + 3, j % 2 ? 0.68 : 0.18, 1 - 882 / 1280, j % 2 ? -0.5 : 0.5, 96 / 1280);
-  }
-} else {
+{
   // Flat base for Blender Ocean. Allocate more tessellation to the surf line.
   const nx = 238,
     ny = 326;
@@ -573,56 +557,45 @@ if (look.useVideo) {
   }
 }
 const surfaceObject = await ocean.build("08 • Breakers", sea, true);
-if (!look.useVideo) {
-  function seaState(index) {
-    const m = surfaceObject.modifiers.new(index ? "Return swell" : "Incoming swell", "OCEAN");
-    m.geometry_mode = "DISPLACE";
-    m.resolution = 17;
-    m.viewport_resolution = 17;
-    m.spatial_size = 89;
-    m.wind_velocity = 8.6;
-    m.wave_alignment = 0.72;
-    m.wave_direction = -2.055;
-    m.choppiness = 0.62;
-    m.wave_scale_min = 0.085;
-    m.damping = 0.93;
-    m.random_seed = 7;
-    // Wrap the time of each spectrum only at zero weight in the looping variant.
-    for (let f = 1; f <= 193; f += 2) {
-      const t = (f - 1) / 192;
-      m.time = 6 + 8 * (index ? (t < 0.5 ? t : t - 1) : t);
-      m.wave_scale = look.swell * (look.wakesurf ? 1 : index ? cos(t * PI) ** 2 : sin(t * PI) ** 2);
-      for (const field of ["time", "wave_scale"]) m.keyframe_insert(field, { frame: f });
-    }
+surfaceObject.visible_shadow = false;
+{
+  const m = surfaceObject.modifiers.new("Incoming swell", "OCEAN");
+  m.geometry_mode = "DISPLACE";
+  m.resolution = 17;
+  m.viewport_resolution = 17;
+  m.spatial_size = 89;
+  m.wind_velocity = 8.6;
+  m.wave_alignment = 0.72;
+  m.wave_direction = -2.055;
+  m.choppiness = 0.62;
+  m.wave_scale_min = 0.085;
+  m.damping = 0.93;
+  m.random_seed = 7;
+  m.wave_scale = look.swell;
+  // Bake the Ocean surface every three frames for the isolated EEVEE render worker.
+  const data = surfaceObject.data,
+    keys = [],
+    buf = new Float32Array(data.vertices.length * 3);
+  for (let f = 1; f <= 193; f += 3) {
+    sc.frame_set(f);
+    m.time = 6 + (f - 1) / 24;
+    const surf = surfaceObject.evaluated_get(C.evaluated_depsgraph_get());
+    surf.data.vertices.foreach_get("co", buf);
+    keys.push(new Float32Array(buf));
   }
-  seaState(0);
-  if (!look.wakesurf) seaState(1);
-  // Sample native Ocean into absolute shape keys for Baku's isolated EEVEE render worker.
-  {
-    const o = surfaceObject,
-      data = o.data,
-      keys = [],
-      buf = new Float32Array(data.vertices.length * 3);
-    for (let f = 1; f <= 193; f += 3) {
-      sc.frame_set(f);
-      const surf = o.evaluated_get(C.evaluated_depsgraph_get());
-      surf.data.vertices.foreach_get("co", buf);
-      keys.push(new Float32Array(buf));
-    }
-    for (const mod of Array.from(o.modifiers)) o.modifiers.remove(mod);
-    sc.frame_set(1);
-    const first = o.shape_key_add({ name: "Swell 001" }),
-      action = data.shape_keys;
-    action.use_relative = false;
-    for (let i = 0; i < keys.length; i++) {
-      const k = i === 0 ? first : o.shape_key_add({ name: "Swell " + (1 + i * 3), from_mix: false });
-      k.interpolation = "KEY_CATMULL_ROM";
-      k.data.foreach_set("co", keys[i]);
-      action.eval_time = k.frame;
-      action.keyframe_insert("eval_time", { frame: 1 + i * 3 });
-    }
-    sc.frame_set(1);
+  surfaceObject.modifiers.remove(m);
+  sc.frame_set(1);
+  const first = surfaceObject.shape_key_add({ name: "Swell 001" }),
+    action = data.shape_keys;
+  action.use_relative = false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = i === 0 ? first : surfaceObject.shape_key_add({ name: "Swell " + (1 + i * 3), from_mix: false });
+    k.interpolation = "KEY_CATMULL_ROM";
+    k.data.foreach_set("co", keys[i]);
+    action.eval_time = k.frame;
+    action.keyframe_insert("eval_time", { frame: 1 + i * 3 });
   }
+  sc.frame_set(1);
 }
 
 // Layered cliffs behind the waterline fade into the marine haze.
@@ -672,7 +645,7 @@ for (let i = 0; i < 164; i++) {
 }
 await rocks.build("Breakwater", aggregate, true);
 
-if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The waterline is at Z=0.
+// Wake boat and rider. The local X axis points astern. The waterline is at Z=0.
 {
   const root = link("Crossing | travel", null),
     hull = link("Launch | heave", null),
@@ -883,7 +856,6 @@ if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The w
     sc.frame_set(frame);
     const evaluated = surfaceObject.evaluated_get(C.evaluated_depsgraph_get());
     function waterAt(dx, dy) {
-      if (look.useVideo) return seaLevel + 0.045 * sin(3 * a + dx * 0.6 + dy * 0.39);
       const [hit, p] = evaluated.ray_cast([x + dx, y + dy, 4], [0, 0, -1]);
       if (!hit) throw Error("Missing ocean under hull at " + frame);
       return p.z;
@@ -995,16 +967,14 @@ if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The w
   const fan = await mount(tail, "Spray off board", board, turbulence);
   const foamObj = await mount(wash, "Diverging wake", root, turbulence),
     droplets = await mount(spray, "Salt spray", root, turbulence);
-  if (!look.useVideo) {
-    // Conform the trailing foam to the passing swells, retaining a raised ridge.
-    const wrap = foamObj.modifiers.new("Follow swell", "SHRINKWRAP");
-    wrap.target = surfaceObject;
-    wrap.wrap_method = "PROJECT";
-    wrap.use_project_z = true;
-    wrap.use_positive_direction = true;
-    wrap.use_negative_direction = true;
-    wrap.offset = 0.098;
-  }
+  // Conform the trailing foam to the passing swells, retaining a raised ridge.
+  const wrap = foamObj.modifiers.new("Follow swell", "SHRINKWRAP");
+  wrap.target = surfaceObject;
+  wrap.wrap_method = "PROJECT";
+  wrap.use_project_z = true;
+  wrap.use_positive_direction = true;
+  wrap.use_negative_direction = true;
+  wrap.offset = 0.098;
   for (let [o, g] of [
     [foamObj, wash],
     [droplets, spray],
@@ -1029,7 +999,7 @@ if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The w
   }
 }
 
-if (look.gulls) {
+{
   // Local +X is the beak. The wings flex at the wrist, then the tips follow.
   const feathers = colourMat("Gull | slate mantle and pale breast");
   function birdMesh() {
@@ -1200,7 +1170,7 @@ sun.rotation_euler = Vector(look.sunDirection).to_track_quat("-Z", "Y").to_euler
 const cam = link("Dolly | " + look.lensMM + " mm", D.cameras.new("Vertical 9x16"));
 sc.camera = cam;
 cam.data.lens = look.lensMM;
-cam.data.clip_end = 350;
+cam.data.clip_end = 980;
 sc.frame_start = 1;
 sc.frame_end = 192;
 sc.render.fps = 24;
@@ -1227,41 +1197,7 @@ sc.eevee.taa_render_samples = look.samples;
 
 {
   seed = look.seed;
-  // Second Psychoscript pass: growth pattern, folded leaflets and gusts.
-  const bark = D.materials["Coconut palm | leaf scars"],
-    wood = D.materials["Salt weathered timber"];
-  const sea = D.objects["08 • Breakers"];
-  sea.visible_shadow = false;
-  sc.camera.data.clip_end = 980;
-
-  D.objects["07 • Dunes"].scale = [1, 1, 1.642];
-  if (look.useVideo) {
-    sea.location = [-38, 0, 1.05];
-    sea.scale = [1.286, 1, 1.015];
-    let seaTree = sea.data.materials[0].node_tree;
-    let tex = seaTree.nodes.get("Image Texture"),
-      em = seaTree.nodes.get("Emission");
-    let coord = node(seaTree, "TexCoord", -1200, -400),
-      sep = node(seaTree, "SeparateXYZ", -980, -400),
-      ramp = node(seaTree, "MapRange", -740, -400);
-
-    wire(seaTree, coord.outputs["UV"], sep.inputs[0]);
-    wire(seaTree, sep.outputs[1], ramp.inputs[0]);
-    ramp.inputs[1].default_value = 1 - 815 / 1280;
-    ramp.inputs[2].default_value = 1 - 788 / 1280;
-
-    const surf = sea.data.materials[0];
-    surf.surface_render_method = "BLENDED";
-    const clear = node(seaTree, "BsdfTransparent", -20, -170),
-      mix = node(seaTree, "MixShader", 255, 20),
-      out = seaTree.nodes["Material Output"];
-    out.location = [515, 20];
-    seaTree.links.remove(out.inputs[0].links[0]);
-    wire(seaTree, ramp.outputs[0], mix.inputs[0]);
-    wire(seaTree, em.outputs[0], mix.inputs[1]);
-    wire(seaTree, clear.outputs[0], mix.inputs[2]);
-    wire(seaTree, mix.outputs[0], out.inputs[0]);
-  }
+  // Palm growth, folded leaflets and gusts.
   const leaf = material("Fronds | sun and shade", [0.05, 0.08, 0.008], 0.48),
     lt = leaf.node_tree,
     bs = lt.nodes["Principled BSDF"];
@@ -1671,5 +1607,5 @@ sc.eevee.taa_render_samples = look.samples;
   sc.render.image_settings.file_format = "PNG";
   sc.render.image_settings.color_mode = "RGB";
   sc.name = "Pacific | 14h30";
-  return { ...stats, samples: look.samples, video: look.useVideo, boat: look.wakesurf, birds: look.gulls };
+  return { ...stats, samples: look.samples };
 }

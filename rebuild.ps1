@@ -1,5 +1,8 @@
 # Use a new Baku session and unique output names for every run.
-param([string]$Ba = "$env:LOCALAPPDATA\baku\current\bin\ba.exe", [switch]$Render, [switch]$Preview)
+param(
+    [ValidateSet('scene', 'preview', 'render')][string]$Command = 'scene',
+    [string]$Ba = "$env:LOCALAPPDATA\baku\current\bin\ba.exe"
+)
 $ErrorActionPreference = 'Stop'
 $session = 'pacific-' + [guid]::NewGuid().ToString('N').Substring(0,10)
 $dst = Join-Path $PSScriptRoot "$session.blend"
@@ -17,12 +20,12 @@ try {
     Invoke-Pacific script --root $PSScriptRoot portable.js | Out-Null
     Invoke-Pacific session.save --path $dst --compress true | Out-Null
     Write-Output $dst
-    if ($Preview) {
+    if ($Command -eq 'preview') {
         $previewPath = Join-Path $PSScriptRoot "$session.png"
         Invoke-Pacific render.frame --path $previewPath --frame 89 --width 540 --height 960 --samples 6 --attach none | Out-Null
         Write-Output $previewPath
     }
-    if ($Render) {
+    if ($Command -eq 'render') {
         $movie = Join-Path $PSScriptRoot "$session.mp4"
         $take = Join-Path $PSScriptRoot "$session-take"
         $frames = Join-Path $take "frames"
@@ -31,7 +34,7 @@ try {
             $done = Invoke-Pacific job.wait --job_id $job.job_id --timeout_ms 600000
         } while ($done.timed_out)
         if ($done.state -ne "succeeded") { throw ($done | ConvertTo-Json -Depth 6) }
-        & "$PSScriptRoot/mix.ps1" -Ba $Ba -Take $take -Movie $movie -NoBoat:(-not $build.result.boat) -NoBirds:(-not $build.result.birds)
+        & "$PSScriptRoot/mix.ps1" -Ba $Ba -Take $take -Movie $movie
         Write-Output $movie
     }
 } finally {
