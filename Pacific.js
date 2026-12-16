@@ -17,6 +17,8 @@ const look = {
   leafGlow: 0.092,
   samples: 24,
   wakesurf: true,
+  swell: 0.86,
+  gulls: true,
   useVideo: false, // Optional local assets/breakers.mp4
 };
 let seed = look.seed;
@@ -83,8 +85,7 @@ function surface(label, file, tint, strength = 0.62) {
 
   return m;
 }
-// A distant ocean strip for this camera. The noise travels along the beach normal.
-// UV.y runs from the waterline to the horizon. Input colors are linear RGB.
+const seaLevel = -1.92;
 function makeSea() {
   const m = material("Surf | procedural", [0.02, 0.12, 0.2]),
     t = m.node_tree;
@@ -114,115 +115,79 @@ function makeSea() {
     n.inputs[2].default_value = [...b, 1];
     return n.outputs[0];
   }
-  const uv = node(t, "TexCoord", -2050, 350).outputs["UV"];
-  const split = node(t, "SeparateXYZ", -1820, 550);
-  wire(t, uv, split.inputs[0]);
-  const v = split.outputs[1],
-    u = split.outputs[0];
-  const clock = node(t, "Value", -2010, -410);
-  clock.label = "Loop phase";
+  // Face angle, crest height and distance to shore all come from the displaced surface.
+  const geom = node(t, "NewGeometry", -2510, 630),
+    pos = geom.outputs["Position"];
+  const xyz = node(t, "SeparateXYZ", -2320, 1040),
+    normal = node(t, "SeparateXYZ", -2300, 490);
+  wire(t, pos, xyz.inputs[0]);
+  wire(t, geom.outputs["Normal"], normal.inputs[0]);
+  const X = xyz.outputs[0],
+    Y = xyz.outputs[1],
+    Z = xyz.outputs[2];
+  const shore = op("SUBTRACT", -1970, 1160, Y, op("MULTIPLY", -2180, 1300, X, 0.41));
+  const depth = remap(-1740, 1180, shore, 38, 78);
+  const height = op("ADD", -1980, 880, Z, -seaLevel);
+  const facing = op(
+    "ADD",
+    -1920,
+    410,
+    normal.outputs[1],
+    op("MULTIPLY", -2110, 180, normal.outputs[0], -0.39),
+  );
+  const clock = node(t, "Value", -2540, -280);
   for (let f = 1; f <= 193; f += 4) {
-    clock.outputs[0].default_value = ((f - 1) * tau) / 192;
+    clock.outputs[0].default_value = (tau * (f - 1)) / 192;
     clock.outputs[0].keyframe_insert("default_value", { frame: f });
   }
-  const drift = node(t, "CombineXYZ", -1500, -470);
-  wire(
-    t,
-    op("MULTIPLY", -1730, -330, op("SINE", -1940, -600, clock.outputs[0]), 0.012),
-    drift.inputs[1],
-  );
-  wire(
-    t,
-    op("MULTIPLY", -1730, -650, op("COSINE", -1940, -810, clock.outputs[0]), 0.023),
-    drift.inputs[2],
-  );
-  const offset = node(t, "VectorMath", -1260, -420);
+  const drift = node(t, "CombineXYZ", -1990, -480);
+  wire(t, op("SINE", -2260, -280, clock.outputs[0]), drift.inputs[1]);
+  wire(t, op("COSINE", -2260, -530, clock.outputs[0]), drift.inputs[2]);
+  const offset = node(t, "VectorMath", -1760, -430);
   offset.operation = "ADD";
-  wire(t, uv, offset.inputs[0]);
+  wire(t, pos, offset.inputs[0]);
   wire(t, drift.outputs[0], offset.inputs[1]);
-  function noise(x, y, sx, sy) {
-    const n = node(t, "TexNoise", x, y),
-      scale = node(t, "VectorMath", x - 215, y);
-    scale.operation = "MULTIPLY";
-    scale.inputs[1].default_value = [sx, sy, 30];
-    wire(t, offset.outputs[0], scale.inputs[0]);
-    wire(t, scale.outputs[0], n.inputs[0]);
-    n.inputs["Scale"].default_value = 1;
+  function noise(x, y, size) {
+    const n = node(t, "TexNoise", x, y);
+    wire(t, offset.outputs[0], n.inputs[0]);
+    n.inputs["Scale"].default_value = size;
     n.inputs["Detail"].default_value = 4.5;
+    n.inputs["Roughness"].default_value = 0.605;
     return n.outputs[0];
   }
-  const swell = noise(-790, -450, 8, 2.4),
-    chop = noise(-790, -930, 205, 119);
-  const x = op("MULTIPLY", -1210, 680, u, 2.8);
-  const flow = op("ADD", -850, 730, x, op("MULTIPLY", -1050, 390, v, 21.4));
-  const phase = op("ADD", -640, 490, flow, op("MULTIPLY", -1120, -30, clock.outputs[0], 2));
-  const wave = op(
-    "SINE",
-    -205,
-    480,
-    op("ADD", -410, 430, phase, op("MULTIPLY", -490, -315, swell, 6.7)),
+  const swell = noise(-1510, -200, 0.77),
+    ripple = noise(-1510, -620, 5.35);
+  const rough = op("MULTIPLY", -1190, -320, op("SUBTRACT", -1280, -615, ripple, 0.5), 0.43);
+  const slope = op("ADD", -970, 90, facing, rough);
+  const light = remap(-740, 240, slope, -0.23, 0.235);
+  const shallows = mix(-1140, 840, depth, [0.017, 0.222, 0.199], [0.012, 0.079, 0.135]);
+  const glass = mix(-680, 860, remap(-915, 1100, height, -0.26, 0.66), shallows, [0.008, 0.186, 0.202]);
+  const face = mix(-420, 700, light, glass, [0.069, 0.186, 0.289]);
+  const shadow = mix(-180, 690, remap(-485, 180, slope, 0.01, -0.295), face, [0.004, 0.038, 0.061]);
+  // The foam threshold falls near the shallows. Small ripples cut holes in each breaking lip.
+  const turbulence = op("ADD", -875, -450, op("MULTIPLY", -1130, -190, swell, 0.86), rough);
+  const churn = op("ADD", -675, -380, turbulence, height);
+  const foamDepth = op("MULTIPLY", -661, 1460, remap(-918, 1480, shore, 73, 41), 0.735);
+  const crest = op("ADD", -391, -342, churn, foamDepth);
+  const white = remap(-140, -321, crest, 1.155, 1.412);
+  const beach = remap(-210, 1280, shore, 48.2, 38.2);
+  const wash = op("MULTIPLY", 76, 1100, beach, remap(-107, 1520, turbulence, 0.33, 0.655));
+  const water = mix(320, 676, op("MAXIMUM", 122, 210, white, wash), shadow, [1.34, 1.59, 1.72]);
+  const flash = remap(
+    250,
+    -410,
+    op("ADD", 100, -680, slope, op("MULTIPLY", -510, -885, ripple, 0.91)),
+    0.613,
+    0.889,
   );
-  const crest = op("ADD", 20, 390, wave, op("MULTIPLY", -210, -120, chop, 1.8));
-  const foam = op(
-    "MULTIPLY",
-    510,
-    270,
-    remap(250, 300, crest, 1.61, 2.06),
-    remap(260, 620, v, 0.49, 0.19),
-  );
-  const deep = mix(
-    320,
-    -100,
-    remap(-15, -300, v, 0.12, 0.97),
-    [0.016, 0.158, 0.181],
-    [0.035, 0.1, 0.197],
-  );
-  const water = mix(580, -100, remap(110, -650, chop, 0.42, 0.8), deep, [0.044, 0.146, 0.221]);
-  // A second crest breaks into small, short highlights at the shore.
-  const roll = op(
-    "SINE",
-    210,
-    -1480,
-    op(
-      "ADD",
-      -10,
-      -1450,
-      op("MULTIPLY", -260, -1500, v, 32),
-      op(
-        "ADD",
-        -480,
-        -1750,
-        op("MULTIPLY", -790, -1800, clock.outputs[0], 3),
-        op("MULTIPLY", -870, -1510, swell, 5.15),
-      ),
-    ),
-  );
-  const crestBand = remap(
-    505,
-    -1460,
-    op("ADD", 300, -1800, roll, op("MULTIPLY", 80, -1760, chop, 1.52)),
-    1.54,
-    1.97,
-  );
-  const shore = op("MULTIPLY", 785, -1380, crestBand, remap(540, -1820, v, 0.334, 0.148));
-  const secondary = mix(812, -402, shore, water, [0.71, 0.86, 0.92]);
-  const breaks = mix(840, -90, foam, secondary, [0.972, 1.039, 1.091]);
-  const haze = mix(1060, 30, remap(700, 580, v, 0.49, 1.07), breaks, [0.067, 0.138, 0.245]);
-  const emission = node(t, "Emission", 1290, 25),
-    out = node(t, "OutputMaterial", 1500, 25);
-  // Sparkles only in the sun-facing part of the distant water.
-  const ripple = noise(-180, -1140, 448, 202);
-  const gleam = op(
-    "MULTIPLY",
-    510,
-    -690,
-    remap(250, -880, ripple, 0.635, 0.786),
-    remap(250, -1150, u, 0.57, 0.204),
-  );
-  const glint = op("MULTIPLY", 740, -660, gleam, remap(510, -1170, v, 1.05, 0.48));
-  const silver = mix(1210, -440, glint, haze, [1.6, 1.72, 1.74]);
-  wire(t, silver, emission.inputs[0]);
+  const strip = remap(-435, 1890, op("DIVIDE", -654, 1830, X, Y), 0.16, -0.48);
+  const silver = mix(759, 425, op("MULTIPLY", 512, -182, flash, strip), water, [4.1, 3.8, 3.12]);
+  const horizon = mix(1000, 430, remap(630, 1180, Y, 112, 360), silver, [0.077, 0.158, 0.268]);
+  const emission = node(t, "Emission", 1290, 430),
+    out = node(t, "OutputMaterial", 1500, 430);
+  wire(t, horizon, emission.inputs[0]);
   wire(t, emission.outputs[0], out.inputs[0]);
+
   return m;
 }
 
@@ -595,16 +560,71 @@ if (look.useVideo) {
     ocean.q(i, i + 1, i + 2, i + 3, j % 2 ? 0.68 : 0.18, 1 - 882 / 1280, j % 2 ? -0.5 : 0.5, 96 / 1280);
   }
 } else {
-  for (const p of [
-    [-98, 136, -13],
-    [98, 136, -13],
-    [98, 136, 2.1],
-    [-98, 136, 2.1],
-  ])
-    ocean.v(p);
-  ocean.q(0, 1, 2, 3);
+  // Flat base for Blender Ocean. Allocate more tessellation to the surf line.
+  const nx = 238,
+    ny = 326;
+  for (let j = 0; j <= ny; j++) {
+    const u = j / ny,
+      y = 19 + 64 * u + 95 * u * u + 482 * u ** 18;
+    for (let i = 0; i <= nx; i++) {
+      const k = ocean.v([(i / nx - 0.5) * (1.02 * y + 18), y, seaLevel]);
+      if (i && j) ocean.q(k - nx - 2, k - nx - 1, k, k - 1, (i - 1) / nx, (j - 1) / ny, 1 / nx, 1 / ny);
+    }
+  }
 }
-await ocean.build("08 • Breakers", sea);
+const surfaceObject = await ocean.build("08 • Breakers", sea, true);
+if (!look.useVideo) {
+  function seaState(index) {
+    const m = surfaceObject.modifiers.new(index ? "Return swell" : "Incoming swell", "OCEAN");
+    m.geometry_mode = "DISPLACE";
+    m.resolution = 17;
+    m.viewport_resolution = 17;
+    m.spatial_size = 89;
+    m.wind_velocity = 8.6;
+    m.wave_alignment = 0.72;
+    m.wave_direction = -2.055;
+    m.choppiness = 0.62;
+    m.wave_scale_min = 0.085;
+    m.damping = 0.93;
+    m.random_seed = 7;
+    // Wrap the time of each spectrum only at zero weight in the looping variant.
+    for (let f = 1; f <= 193; f += 2) {
+      const t = (f - 1) / 192;
+      m.time = 6 + 8 * (index ? (t < 0.5 ? t : t - 1) : t);
+      m.wave_scale = look.swell * (look.wakesurf ? 1 : index ? cos(t * PI) ** 2 : sin(t * PI) ** 2);
+      for (const field of ["time", "wave_scale"]) m.keyframe_insert(field, { frame: f });
+    }
+  }
+  seaState(0);
+  if (!look.wakesurf) seaState(1);
+  // Sample native Ocean into absolute shape keys for Baku's isolated EEVEE render worker.
+  {
+    const o = surfaceObject,
+      data = o.data,
+      keys = [],
+      buf = new Float32Array(data.vertices.length * 3);
+    for (let f = 1; f <= 193; f += 3) {
+      sc.frame_set(f);
+      const surf = o.evaluated_get(C.evaluated_depsgraph_get());
+      surf.data.vertices.foreach_get("co", buf);
+      keys.push(new Float32Array(buf));
+    }
+    for (const mod of Array.from(o.modifiers)) o.modifiers.remove(mod);
+    sc.frame_set(1);
+    const first = o.shape_key_add({ name: "Swell 001" }),
+      action = data.shape_keys;
+    action.use_relative = false;
+    for (let i = 0; i < keys.length; i++) {
+      const k = i === 0 ? first : o.shape_key_add({ name: "Swell " + (1 + i * 3), from_mix: false });
+      k.interpolation = "KEY_CATMULL_ROM";
+      k.data.foreach_set("co", keys[i]);
+      action.eval_time = k.frame;
+      action.keyframe_insert("eval_time", { frame: 1 + i * 3 });
+    }
+    sc.frame_set(1);
+  }
+}
+
 // Layered cliffs behind the waterline fade into the marine haze.
 const far = new Geo();
 for (let j = 0; j < 3; j++) {
@@ -628,13 +648,15 @@ for (let j = 0; j < 3; j++) {
       [0.162, 0.24, 0.361],
       [0.109, 0.185, 0.326],
     ][j];
-    const v = far.v([x, y, 0.04], scale(plus(c, [0.11, 0.079, 0.053]), 0.87));
+    const v = far.v([x, y, -3.4], scale(plus(c, [0.11, 0.079, 0.053]), 0.87));
     far.v([x, y, 2.1 + h * y], scale(c, 1 + 0.014 * cos(i / 5) + 0.014 * sin(i * 1.98)));
     if (i) far.q(v - 2, v, v + 1, v - 1);
   }
 }
 const cape = await far.build("Hazy headlands", radiance("Aerial perspective"));
 cape.visible_shadow = false;
+cape.scale = [4.91, 4.91, 4.91];
+cape.location.z = -8.55;
 const rocks = new Geo();
 for (let i = 0; i < 164; i++) {
   let x = range(13.5, 29),
@@ -848,22 +870,63 @@ if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The w
   oval(rider, plus(head, [0.026, 0.006, 0.064]), [0.125, 0.109, 0.106], ink);
   await mount(deck, "Surfboard | rail", board);
   await mount(rider, "Wakesurfer | orange vest", board, kit, true);
-  for (let frame = 1; frame <= 193; frame += 3) {
+  // Probe the same evaluated triangles seen by the renderer. The hull spans
+  // several samples, while the rider responds to the shorter local wave.
+  const measurements = [];
+  for (let frame = 1; frame <= 193; frame += 2) {
     const t = (frame - 1) / 192,
-      a = t * tau;
-    root.location = [17.25 - 38.5 * t, 112 + 0.85 * sin(a), -1.92 + 0.069 * sin(2 * a)];
-    root.keyframe_insert("location", { frame });
-    hull.location = [0, 0, -0.091 + 0.039 * sin(7 * a) + 0.026 * sin(13 * a)];
-    hull.rotation_euler = [0.035 * sin(5 * a), 0.017 + 0.012 * sin(7 * a), 0.034 * cos(a)];
-    board.location = [
-      8.39 + 0.72 * sin(2 * a),
-      -2.95 + 0.53 * sin(3 * a),
-      0.196 + 0.055 * sin(6 * a) + 0.033 * sin(13 * a),
-    ];
-    board.rotation_euler = [0.174 * sin(3 * a), 0.071 + 0.058 * sin(6 * a), 0.24 * cos(3 * a)];
-    for (let o of [hull, board])
-      for (let prop of ["location", "rotation_euler"]) o.keyframe_insert(prop, { frame });
+      a = t * tau,
+      x = 17.25 - 38.5 * t,
+      y = 112 + 0.85 * sin(a),
+      bx = 8.39 + 0.72 * sin(2 * a),
+      by = -2.95 + 0.53 * sin(3 * a);
+    sc.frame_set(frame);
+    const evaluated = surfaceObject.evaluated_get(C.evaluated_depsgraph_get());
+    function waterAt(dx, dy) {
+      if (look.useVideo) return seaLevel + 0.045 * sin(3 * a + dx * 0.6 + dy * 0.39);
+      const [hit, p] = evaluated.ray_cast([x + dx, y + dy, 4], [0, 0, -1]);
+      if (!hit) throw Error("Missing ocean under hull at " + frame);
+      return p.z;
+    }
+    const bow = waterAt(-2.87, 0),
+      stern = waterAt(2.84, 0),
+      port = waterAt(0, -1.03),
+      starboard = waterAt(0, 1.03),
+      mid = waterAt(0, 0);
+    measurements.push({
+      frame,
+      a,
+      x,
+      y,
+      bx,
+      by,
+      height: (bow + stern + port + starboard + 2 * mid) / 6,
+      pitch: atan2(bow - stern, 5.71),
+      roll: atan2(starboard - port, 2.06),
+      rider: waterAt(bx, by),
+      rail: atan2(waterAt(bx - 0.72, by) - waterAt(bx + 0.72, by), 1.44),
+    });
   }
+  for (let i = 0; i < measurements.length; i++) {
+    const m = measurements[i],
+      { frame, a, x, y, bx, by } = m;
+    // The hull averages short changes in water height from two adjacent samples.
+    const soft = (k) =>
+      0.49 * m[k] +
+      0.3 * measurements[max(i - 1, 0)][k] +
+      0.21 * measurements[min(i + 1, measurements.length - 1)][k];
+    const z = soft("height");
+    root.location = [x, y, z];
+    root.keyframe_insert("location", { frame });
+    hull.location = [0, 0, -0.078 + 0.018 * sin(9 * a)];
+    hull.rotation_euler = [0.72 * soft("roll"), 0.035 + 0.89 * soft("pitch"), 0.034 * cos(a)];
+    board.location = [bx, by, 0.189 + soft("rider") - z + 0.049 * sin(6 * a)];
+    board.rotation_euler = [0.174 * sin(3 * a), 0.07 + 0.56 * soft("rail"), 0.24 * cos(3 * a)];
+    for (const o of [hull, board])
+      for (const field of ["location", "rotation_euler"]) o.keyframe_insert(field, { frame });
+  }
+  sc.frame_set(1);
+
   // Three bands of turbulence widen behind the transom. Break up both
   // boundaries and animate the wave height independently of the boat.
   const wash = new Geo(),
@@ -932,6 +995,16 @@ if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The w
   const fan = await mount(tail, "Spray off board", board, turbulence);
   const foamObj = await mount(wash, "Diverging wake", root, turbulence),
     droplets = await mount(spray, "Salt spray", root, turbulence);
+  if (!look.useVideo) {
+    // Conform the trailing foam to the passing swells, retaining a raised ridge.
+    const wrap = foamObj.modifiers.new("Follow swell", "SHRINKWRAP");
+    wrap.target = surfaceObject;
+    wrap.wrap_method = "PROJECT";
+    wrap.use_project_z = true;
+    wrap.use_positive_direction = true;
+    wrap.use_negative_direction = true;
+    wrap.offset = 0.098;
+  }
   for (let [o, g] of [
     [foamObj, wash],
     [droplets, spray],
@@ -952,6 +1025,141 @@ if (look.wakesurf) // Wake boat and rider. The local X axis points astern. The w
         key.value = 0.5 + 0.5 * sin((tau * (frame - 1) * (n + 12)) / 192 + n * 2.1);
         key.keyframe_insert("value", { frame });
       }
+    }
+  }
+}
+
+if (look.gulls) {
+  // Local +X is the beak. The wings flex at the wrist, then the tips follow.
+  const feathers = colourMat("Gull | slate mantle and pale breast");
+  function birdMesh() {
+    const g = new Geo(),
+      up = [],
+      down = [],
+      fold = [];
+    const white = [0.81, 0.795, 0.733],
+      grey = [0.325, 0.375, 0.428],
+      dark = [0.027, 0.026, 0.032];
+    const v = (p, c, lift = 0, flex = 0) => {
+      const i = g.v(p, c);
+      const [x, y, z] = p;
+      up.push(x - 0.034 * lift, y * (1 - 0.18 * lift), z + 0.434 * lift);
+      down.push(x + 0.057 * lift, y * (1 - 0.14 * lift), z - 0.416 * lift);
+      fold.push(x - 0.07 * flex, y * (1 - 0.27 * flex), z - 0.245 * flex);
+      return i;
+    };
+    const rings = [
+      [-0.223, 0.012, -0.01],
+      [-0.139, 0.048, 0.002],
+      [-0.048, 0.074, 0.007],
+      [0.069, 0.071, 0.003],
+      [0.131, 0.044, 0.024],
+      [0.184, 0.049, 0.043],
+      [0.228, 0.029, 0.041],
+      [0.237, 0.013, 0.04],
+      [0.289, 0.006, 0.029],
+    ];
+    for (let i = 0; i < rings.length; i++)
+      for (let j = 0; j <= 10; j++) {
+        const [x, r, h] = rings[i],
+          a = (tau * j) / 10;
+        let k = v(
+          [x, r * cos(a), h + r * 1.12 * sin(a)],
+          i >= 7 ? [0.68, 0.321, 0.035] : sin(a) > 0.26 && i < 5 ? grey : white,
+        );
+        if (i && j) g.q(k - 12, k - 11, k, k - 1);
+      }
+    for (const s of [-1, 1]) {
+      const k = v([-0.09, s * 0.012, 0], white);
+      v([-0.24, s * 0.099, -0.003], white);
+      v([-0.265, s * 0.057, -0.002], white);
+      v([-0.263, 0, -0.002], white);
+      g.q(k, k + 1, k + 2, k + 3);
+      // Span station, sweep, half chord and dihedral.
+      const wing = [
+        [0.032, 0, 0.089, 0.009],
+        [0.117, -0.01, 0.102, 0.049],
+        [0.229, -0.026, 0.105, 0.1],
+        [0.335, 0.033, 0.089, 0.135],
+        [0.411, 0.063, 0.078, 0.115],
+        [0.53, 0.036, 0.059, 0.053],
+        [0.608, -0.012, 0.041, 0.018],
+        [0.707, -0.121, 0.003, -0.012],
+      ];
+      for (let j = 0; j < wing.length; j++) {
+        let [y, x, r, z] = wing[j],
+          weight = (y / 0.71) ** 1.17,
+          bend = max(0, (y - 0.33) / 0.38);
+        const first = g.p.length / 3;
+        for (let l = 0; l <= 8; l++) {
+          const a = (tau * l) / 8,
+            tint = j >= 6 ? dark : j === 5 && l < 4 ? grey : l < 4 ? grey : white;
+          const i = v([x + r * cos(a), s * y, z + r * 0.178 * sin(a)], tint, weight, bend);
+          if (j && l) {
+            if (s > 0) g.q(i - 10, i - 1, i, i - 9);
+            else g.q(i - 10, i - 9, i, i - 1);
+          }
+        }
+      }
+      for (let j = 0; j < 5; j++) {
+        let y = 0.52 + j * 0.032,
+          x = 0.005 - j * 0.021,
+          k = v([x + 0.065, s * y, 0.044 - j * 0.011], dark, 0.64, 0.48);
+        v([x - 0.087, s * (y + 0.047), 0.03 - j * 0.014], dark, 0.78, 0.62);
+        v([x - 0.098, s * (y + 0.04), 0.025 - j * 0.014], dark, 0.82, 0.67);
+        v([x + 0.027, s * (y - 0.025), 0.037 - j * 0.009], dark, 0.62, 0.48);
+        g.q(k, k + 1, k + 2, k + 3);
+      }
+    }
+    return { g, up, down, fold };
+  }
+  // Heading, range, altitude, longitudinal speed, centre at 4 s, phase.
+  const flight = [
+    [1, 24, 12.65, 5.75, -1, 3.26],
+    [1, 39, 15.87, 6.9, -8, 2.1],
+    [-1, 72, 8.2, 8.85, 7, 3.8],
+    [-1, 85, 10.26, 9.3, 15, 0.3],
+    [1, 96, 4.29, 10.5, 4, 4.5],
+  ];
+  for (let i = 0; i < flight.length; i++) {
+    const [sign, d, h, speed, x0, phase] = flight[i],
+      { g, up, down, fold } = birdMesh();
+    const bird = await g.build("Gull " + (i + 1) + " | glide", feathers, true);
+    bird.shape_key_add({ name: "Soar" });
+    bird.scale = i === 0 ? [1.17, 1.17, 1.17] : [1, 1, 1];
+    const keys = [up, down, fold].map((p, j) => {
+      const k = bird.shape_key_add({ name: ["Upstroke", "Downstroke", "Wrist"][j], from_mix: false });
+      k.data.foreach_set("co", new Float32Array(p));
+      return k;
+    });
+    for (let frame = 1; frame <= 193; frame++) {
+      const time = (frame - 1) / 24,
+        t = time - 4,
+        a = t * 0.86 + phase,
+        burst = max(0, sin(1.81 * t + phase)) ** 1.5,
+        beat = tau * (2.92 + i * 0.071) * time + phase;
+      bird.location = [
+        x0 + sign * speed * t,
+        i === 0 ? d - 5.8 * t + 1.73 * sin(a) + 7 * max(0, t - 1.9) : d + 5.4 * sin(a),
+        i === 0
+          ? h - 1.42 * t + 0.38 * sin(1.33 * t) + 0.06 * burst * cos(beat)
+          : h + 1.29 * sin(0.787 * t + phase) + 0.055 * burst * cos(beat + 0.35),
+      ];
+      bird.rotation_euler = [
+        sign * 0.39 * sin(a) - 0.085,
+        i === 0 ? 0.12 : -0.073 * cos(0.787 * t + phase),
+        (sign < 0 ? PI : 0) + sign * atan2(i === 0 ? -5.8 + 1.48 * cos(a) : 4.64 * cos(a), speed),
+      ];
+      for (const field of ["location", "rotation_euler"]) bird.keyframe_insert(field, { frame });
+      const weights = [
+        burst * max(0, sin(beat)),
+        burst * max(0, -sin(beat)),
+        burst * (0.5 + 0.48 * cos(beat)),
+      ];
+      keys.forEach((k, j) => {
+        k.value = weights[j];
+        k.keyframe_insert("value", { frame });
+      });
     }
   }
 }
@@ -1024,7 +1232,7 @@ sc.eevee.taa_render_samples = look.samples;
     wood = D.materials["Salt weathered timber"];
   const sea = D.objects["08 • Breakers"];
   sea.visible_shadow = false;
-  sc.camera.data.clip_end = 550;
+  sc.camera.data.clip_end = 980;
 
   D.objects["07 • Dunes"].scale = [1, 1, 1.642];
   if (look.useVideo) {
@@ -1463,5 +1671,5 @@ sc.eevee.taa_render_samples = look.samples;
   sc.render.image_settings.file_format = "PNG";
   sc.render.image_settings.color_mode = "RGB";
   sc.name = "Pacific | 14h30";
-  return { ...stats, samples: look.samples, video: look.useVideo };
+  return { ...stats, samples: look.samples, video: look.useVideo, boat: look.wakesurf, birds: look.gulls };
 }

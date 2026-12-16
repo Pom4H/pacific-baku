@@ -1,0 +1,134 @@
+[
+  {
+    "op": "stem.set",
+    "stem": {
+      "id": "surf",
+      "role": "ambience",
+      "source": "surf.wav",
+      "at": 0,
+      "samples": 384000,
+      "fade_in_ms": 40,
+      "fade_out_ms": 130
+    }
+  },
+  {
+    "op": "stem.set",
+    "stem": {
+      "id": "engine",
+      "role": "sfx",
+      "source": "outboard.wav",
+      "at": 0,
+      "samples": 384000,
+      "source_in": 24000,
+      "gain_db": -14.4,
+      "fx": [
+        {
+          "kind": "highpass",
+          "hz": 52
+        },
+        {
+          "kind": "lowpass",
+          "hz": 1190
+        },
+        {
+          "kind": "high_shelf",
+          "hz": 435,
+          "gain_db": -2.8,
+          "q": 0.707
+        }
+      ],
+      "automation": {
+        "pan": [
+          {
+            "at": 0,
+            "value": 0.23
+          },
+          {
+            "at": 176000,
+            "value": 0
+          },
+          {
+            "at": 383999,
+            "value": -0.265
+          }
+        ],
+        "gain": [
+          {
+            "at": 0,
+            "value": 0.66
+          },
+          {
+            "at": 118000,
+            "value": 0.92
+          },
+          {
+            "at": 180000,
+            "value": 1
+          },
+          {
+            "at": 235000,
+            "value": 0.95
+          },
+          {
+            "at": 383999,
+            "value": 0.6
+          }
+        ]
+      },
+      "doppler": {
+        "apex": 172000,
+        "speed": 4.81,
+        "closest": 112
+      },
+      "fade_in_ms": 120,
+      "fade_out_ms": 180
+    }
+  },
+  {
+    "op": "stem.set",
+    "stem": {
+      "id": "birds",
+      "role": "ambience",
+      "source": "gull.wav",
+      "at": 48000,
+      "source_in": 138240,
+      "samples": 283200,
+      "gain_db": -4.6,
+      "fx": [
+        {
+          "kind": "highpass",
+          "hz": 550
+        },
+        {
+          "kind": "lowpass",
+          "hz": 6300
+        }
+      ],
+      "fade_in_ms": 410,
+      "fade_out_ms": 420,
+      "automation": {
+        "pan": [
+          {
+            "at": 0,
+            "value": -0.34
+          },
+          {
+            "at": 151000,
+            "value": 0
+          },
+          {
+            "at": 283190,
+            "value": 0.32
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "mastering.set",
+    "mastering": {
+      "loudness_lufs": -22,
+      "true_peak_dbtp": -1.6
+    }
+  }
+]

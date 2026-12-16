@@ -1,6 +1,6 @@
 # Pacific · A coastal scene in Baku
 
-A wake boat crosses a sunlit bay, a surfer carves behind the stern and the camera drifts past a row of windblown palms. The eight-second render includes recorded surf. Set `wakesurf: false` for a looping background without the boat and rider. The scene uses [Baku](https://github.com/anomalyco/baku) to build an editable Blender project from Psychoscript. The default ocean is procedural. You can render the whole shot without supplying footage.
+A wake boat crosses a sunlit bay, a surfer carves behind the stern and the camera drifts past a row of windblown palms. Five gulls cross the bay. The eight-second soundtrack combines recorded surf, a distant outboard motor and gull calls. Set `wakesurf: false` and `gulls: false` for a looping picture without the crossing. The scene uses [Baku](https://github.com/anomalyco/baku) to build an editable Blender project from Psychoscript. The default ocean is procedural. You can render the whole shot without supplying footage.
 
 [Download the 8-second MP4](https://github.com/Pom4H/pacific-baku/raw/refs/heads/main/docs/Pacific.mp4) · 1080 × 1920 · 24 fps · AAC sound. The published MP4 uses 18 samples per frame. The default rebuild uses 24.
 
@@ -8,7 +8,7 @@ A wake boat crosses a sunlit bay, a surfer carves behind the stern and the camer
 | :---: | :---: |
 | <img src="docs/coast.png" width="300" alt="A wake boat and a surfer framed by two groups of palms"> | <img src="docs/late.png" width="300" alt="The same bay without the wake boat, with longer, softer shadows"> |
 
-Both previews show frame 89. [Recreate the second look](#try-a-softer-look) or [jump to the photorealism guide](#make-the-shot-more-photorealistic).
+The previews show the middle of the shot. [Recreate the second look](#try-a-softer-look) or [jump to the photorealism guide](#make-the-shot-more-photorealistic).
 
 ## Build your first shot
 
@@ -29,11 +29,11 @@ Open the new `pacific-<id>.blend` and the matching 540 × 960 PNG. The preview a
 ./rebuild.ps1 -Render
 ```
 
-Each run creates a fresh session and a unique project. The render also writes an MP4 with sound at 24 fps and 192 PNGs in a matching frames directory. Leave about 1.5 GB free for a render. Running `./rebuild.ps1` alone builds just the scene. To render manual changes made in Blender, use Blender's Render Animation on your edited file. The script rebuilds from source every time.
+Each run creates a fresh session and a unique project. The render also writes an MP4 with sound at 24 fps and 192 PNGs in a matching frames directory. Leave about 3 GB free for a render. Running `./rebuild.ps1` alone builds just the scene. To render manual changes made in Blender, use Blender's Render Animation on your edited file. The script rebuilds from source every time.
 
 ## Tune the scene
 
-Edit the `look` object at the [top of Pacific.js](Pacific.js#L6-L21), save and run `./rebuild.ps1 -Preview` again. Change one value per comparison. Keep the seed fixed until the lighting is right.
+Edit the `look` object at the [top of Pacific.js](Pacific.js#L6-L23), save and run `./rebuild.ps1 -Preview` again. Change one value per comparison. Keep the seed fixed until the lighting is right.
 
 | Control | Default | What to try |
 | --- | ---: | --- |
@@ -49,6 +49,8 @@ Edit the `look` object at the [top of Pacific.js](Pacific.js#L6-L21), save and r
 | `leafGlow` | 0.092 | Lower to 0.06 if shaded fronds look luminous. This is a small emission boost. |
 | `samples` | 24 | Try 32 or 64 for the full sequence if leaf edges shimmer. This setting does not affect the quick preview. |
 | `wakesurf` | true | Set to false to remove the boat, driver, surfer, wake and spray together. |
+| `swell` | 0.86 | The Ocean wave scale. Try 0.52 for gentle water or 1.0 for a stronger swell. Rebuild to resample the boat and board. |
+| `gulls` | true | Five birds with independent glide and flap cycles. Disable to omit the birds and their calls. |
 | `useVideo` | false | Switch to a local clip only after following the [water instructions](#use-your-own-surf-footage). |
 
 ### Try a softer look
@@ -70,18 +72,26 @@ const look = {
   leafGlow: 0.06,
   samples: 24,
   wakesurf: false,
+  swell: 0.62,
+  gulls: false,
   useVideo: false,
 };
 ```
 
 ### Tune the crossing and waves
 
-The boat makes a one-way pass. The camera, palms and procedural water repeat after eight seconds. For a repeating picture, use `wakesurf: false` and `useVideo: false`. The beach recording has its own timing. Crossfade the audio in your editor if you repeat the shot.
+The boat and birds make one-way passes. For a repeating picture, set `wakesurf`, `gulls` and `useVideo` to false. This switches the ocean to a crossfade between two offset wave spectra. The beach recording has its own timing. Crossfade the audio in your editor if you repeat the shot.
 
-- Search for `root.location` in Pacific.js. The first coordinate starts at 17.25 m and decreases by 38.5 m over the shot. Reduce 38.5 to 30 for a slower pass. The second coordinate places the action about 112 m from the camera. Move the entire group to preserve the alignment of the wake and the board.
+- Search for `17.25 - 38.5` in Pacific.js. The first coordinate starts at 17.25 m and decreases by 38.5 m over the shot. Reduce 38.5 to 30 for a slower pass. The second coordinate places the action about 112 m from the camera. Move the entire group to preserve the alignment of the wake and the board.
 - Search for `board.location`. Its third component controls how high the rider sits on the crest. Change it in 0.02 m steps. Check frames 49, 89 and 145 for a visible gap under the board.
-- In `makeSea()`, `swell` controls the broad wave fronts, `chop` adds smaller variations and `ripple` breaks the highlights into glints. The wake and board spray are separate animated meshes. Keep the shot wide because the figures and the waterline are designed for this distance.
-- The MP4 uses the first eight seconds of `assets/alkai-beach.mp3`. Baku adds the audio during encoding. The Blender file contains the visual scene. To substitute your own ambience, change the `--audio` path in rebuild.ps1. To render silently, remove that flag and its path.
+- The Blender Ocean modifier displaces a mesh with more vertices near the beach. The script samples it every three frames into 65 shape keys, then ray casts the resulting surface beneath the bow, stern, port, starboard and board. Pitch, roll and heave follow the surface. The wake follows it with a Shrinkwrap modifier. Foam and glints are shaded separately.
+- To change the gull paths, edit `flight` and the nearby bird location keys. The first bird flies diagonally past the camera. Each wing has separate upstroke, downstroke and wrist poses.
+
+### Mix the sound
+
+[rebuild.ps1](rebuild.ps1) renders the pictures. [mix.ps1](mix.ps1) assembles the MP4 using Baku's native editor with the three 48 kHz WAVs in [audio](audio/). The blend holds the visual scene. The soundtrack is added at export.
+
+Edit [audio/mix.json](audio/mix.json) to adjust the engine trim, low-pass cutoff, Doppler speed and pan curve. The motor moves from right to left with the boat. For a quieter pass, lower its gain from -14.4 to -17 dB. The master targets -22 LUFS with a -1.6 dBTP ceiling. When substituting a recording, keep its sample rate at 48 kHz and adjust the sample offsets and lengths.
 
 ### Move a palm
 
@@ -103,14 +113,14 @@ Use frames **1, 49, 97 and 145** to check the four extremes of the camera path. 
 3. **Break up the road surface.** The last argument of `box(road, ...)` sets the 3.26 m repeat. The `patina()` function adds a larger scan, stains and fine grain. If the surface looks too busy, lower the 0.6 multiplier on the grain layer. Roughness and OpenGL normal maps use Non-Color data.
 4. **Give leaves depth.** Inspect the backlit tips against the sky. The frond material mixes in a Translucent BSDF at 0.31. Compare 0.18 and 0.38 at the same seed. The frond geometry has a central fold, dry tips and separate shape keys for bending. Inspect the edges at peak wind.
 
-5. **Choose water for the shot.** The default shader animates noise and foam on a distant plane. It works for this view across the parking lot. A low flight over water needs real surface geometry, reflections and a shoreline. For that shot, replace `08 • Breakers` with a mesh using Blender's Ocean modifier and test wave scale against the fence posts.
+5. **Watch the wave crests.** Check where the hull meets the water and whether the board vanishes behind a crest. Increase `swell` in small increments. The sky glints and breaking foam are tuned for this shore camera. A water-level close-up would need a more detailed surface shader.
 6. **Check motion before spending more render time.** Compare full-size crops of the palm edges and shadows on consecutive frames. If they flicker, raise `samples`. If a texture crawls, first reduce its normal strength or increase its physical scale. More samples will not fix repeated patterns.
 
 ### Use your own surf footage
 
 Place a clip you can use at `assets/breakers.mp4`, then set `useVideo: true`. The original crop expects a 720 × 1280 portrait source at 24 fps, at least eight seconds long. The material takes the strip between 18% and 68% of the width and rows 786–882 from the top. It mirrors adjacent strips and fades the sky into the procedural horizon. Search for `882 / 1280` and `815 / 1280` to adjust the crop and fade for a different source.
 
-Keep that clip beside your project under `assets/`. The twelve still textures including the HDR sky are packed into the blend. The movie stays external and is ignored by Git. A non-looping clip may jump at the cut. With procedural water and the boat disabled, the camera, crown motion, leaflet deformation and surf phase return to their starting pose at frame 193. Render frames 1–192 to avoid holding the first pose twice.
+Keep that clip beside your project under `assets/`. The twelve still textures including the HDR sky are packed into the blend. The movie stays external and is ignored by Git. A non-looping clip may jump at the cut. With procedural water and both the boat and gulls disabled, the camera, crown motion, leaflet deformation and surf phase return to their starting pose at frame 193. Render frames 1–192 to avoid holding the first pose twice.
 
 ## Files and credits
 
@@ -119,4 +129,5 @@ Keep that clip beside your project under `assets/`. The twelve still textures in
 - [rebuild.ps1](rebuild.ps1) runs Baku, saves the project and optionally renders it.
 - The included diffuse and OpenGL normal maps come from Poly Haven under [CC0](https://polyhaven.com/license). The sources are [Asphalt 02](https://polyhaven.com/a/asphalt_02), [Asphalt 04](https://polyhaven.com/a/asphalt_04), [Palm Bark](https://polyhaven.com/a/palm_bark), [Coast Sand 02](https://polyhaven.com/a/coast_sand_02) and [Gravel Ground 01](https://polyhaven.com/a/gravel_ground_01).
 - [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) from Poly Haven supplies the HDR sky under CC0.
-- [alkaibeach.aif by jasinski](https://freesound.org/people/jasinski/sounds/18363/) is a field recording of waves in Seattle. The included MP3 is the high-quality preview, licensed under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
+- [alkaibeach.aif by jasinski](https://freesound.org/people/jasinski/sounds/18363/) is a field recording of waves in Seattle. The original MP3 preview and a 48 kHz excerpt are included.
+- [River boat with outboard engine by nomadas](https://freesound.org/people/nomadas/sounds/690161/) and [seagull.wav by speakingmusic](https://freesound.org/people/speakingmusic/sounds/586831/) supply the distant motor and gulls. All three recordings are [CC0](https://creativecommons.org/publicdomain/zero/1.0/). The WAV excerpts were decoded from the high-quality previews.

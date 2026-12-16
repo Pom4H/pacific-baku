@@ -24,12 +24,14 @@ try {
     }
     if ($Render) {
         $movie = Join-Path $PSScriptRoot "$session.mp4"
-        $frames = Join-Path $PSScriptRoot "$session-frames"
-        $job = Invoke-Pacific render.sequence --frame_start 1 --frame_end 192 --samples $build.result.samples --out_dir $frames --chunk_size 24 --encode_mp4 $movie --audio (Join-Path $PSScriptRoot "assets/alkai-beach.mp3") --fps 24 --background
+        $take = Join-Path $PSScriptRoot "$session-take"
+        $frames = Join-Path $take "frames"
+        $job = Invoke-Pacific render.sequence --frame_start 1 --frame_end 192 --samples $build.result.samples --out_dir $frames --chunk_size 48 --background
         do {
             $done = Invoke-Pacific job.wait --job_id $job.job_id --timeout_ms 600000
         } while ($done.timed_out)
-        if ($done.state -ne "succeeded" -or -not (Test-Path -LiteralPath $movie)) { throw ($done | ConvertTo-Json -Depth 6) }
+        if ($done.state -ne "succeeded") { throw ($done | ConvertTo-Json -Depth 6) }
+        & "$PSScriptRoot/mix.ps1" -Ba $Ba -Take $take -Movie $movie -NoBoat:(-not $build.result.boat) -NoBirds:(-not $build.result.birds)
         Write-Output $movie
     }
 } finally {
